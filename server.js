@@ -13,6 +13,8 @@ const normPh = (p) => String(p || '').replace(/\D/g, '').slice(-9);
 /* Phone user names are kept as 07XXXXXXXX so 0720..., +254720... and 720... all sign in to the same account. */
 const phoneUser = (p) => { const d = String(p || '').replace(/\D/g, ''); return /^(?:254|0)?[17]\d{8}$/.test(d) ? '0' + d.slice(-9) : null; };
 const DEFAULT_PW = 'admin', MAX_ADMINS = 5, INVITE_DAYS = 7;
+const pwProblem = (pw) => pw.length < 6 || pw.length > 60 ? 'Password must be 6 to 60 characters.' : pw.toLowerCase() === DEFAULT_PW ? 'Choose a password other than "admin".' : null;
+const pubUser = (us) => ({ name: us.name, role: us.role, team: us.team, username: us.username, mustChange: !!us.mustChange });
 /* The Patron runs the Mathaithi site: full team admin, plus adding and removing up to MAX_ADMINS admins. */
 const PATRON = { team: process.env.PATRON_TEAM || 'mathaithi', phone: process.env.PATRON_PHONE || '0720706440' };
 
@@ -88,7 +90,7 @@ function ensurePatron() {
   if (!un || !DB.teams.some(t => t.id === PATRON.team) || DB.users.some(u => u.role === 'patron' && u.team === PATRON.team)) return;
   const u = DB.users.find(x => x.username === un);
   if (u) { u.role = 'patron'; u.team = PATRON.team; u.name = u.name || 'Patron'; }
-  else DB.users.push(mkUser(un, DEFAULT_PW, 'patron', PATRON.team, 'Patron'));
+  else { const pu = mkUser(un, DEFAULT_PW, 'patron', PATRON.team, 'Patron'); pu.mustChange = true; DB.users.push(pu); }
   save(); console.log('Patron account ready: ' + un);
 }
 ensurePatron();
@@ -123,7 +125,7 @@ async function api(req, res, u) {
     const b = await readBody(req, 1e4), un = clean(b.username, 40).trim().toLowerCase(), us = DB.users.find(x => x.username === (phoneUser(un) || un));
     if (!us || hash(b.password, us.salt) !== us.hash) { fails[ip] = { n: f.n + 1, t: Date.now() }; return send(res, 401, { error: 'Wrong username or password' }); }
     delete fails[ip]; const tok = uid(16); DB.sessions[tok] = { uid: us.id, exp: Date.now() + 7 * DAY }; save();
-    return send(res, 200, { token: tok, user: { name: us.name, role: us.role, team: us.team, username: us.username } });
+    return send(res, 200, { token: tok, user: pubUser(us) });
   }
   if (p === '/api/public' && M === 'GET') {
     const t = hostTeam(req, q), S = DB.settings;
@@ -160,17 +162,25 @@ async function api(req, res, u) {
     const t = teamBy(us.team) || {};
     if (M === 'GET') return send(res, 200, { name: us.name, username: us.username, team: t.name || us.team, defaultPassword: DEFAULT_PW });
     if (M === 'POST') {
-      const b = await readBody(req, 1e4), pw = String(b.password == null ? '' : b.password);
-      if (pw.length < 5 || pw.length > 60) return send(res, 400, { error: 'Password must be 5 to 60 characters.' });
+      const b = await readBody(req, 1e4), pw = String(b.password == null ? '' : b.password), bad = pwProblem(pw);
+      if (bad) return send(res, 400, { error: bad });
       if (b.name) us.name = clean(b.name, 60).trim() || us.name;
-      us.salt = uid(8); us.hash = hash(pw, us.salt); delete us.invite; us.joined = new Date().toISOString();
+      us.salt = uid(8); us.hash = hash(pw, us.salt); delete us.invite; delete us.mustChange; us.joined = new Date().toISOString();
       const tok = uid(16); DB.sessions[tok] = { uid: us.id, exp: Date.now() + 7 * DAY }; save();
-      return send(res, 200, { token: tok, user: { name: us.name, role: us.role, team: us.team, username: us.username } });
+      return send(res, 200, { token: tok, user: pubUser(us) });
     }
   }
   const me = userOf(req); if (!me) return send(res, 401, { error: 'login required' });
-  if (p === '/api/me') return send(res, 200, { name: me.name, role: me.role, team: me.team, username: me.username });
+  if (p === '/api/me') return send(res, 200, pubUser(me));
+  if (p === '/api/password' && M === 'POST') {
+    const b = await readBody(req, 1e4), pw = String(b.password == null ? '' : b.password), bad = pwProblem(pw);
+    if (bad) return send(res, 400, { error: bad });
+    if (!me.mustChange && hash(b.current, me.salt) !== me.hash) return send(res, 400, { error: 'Your current password is wrong.' });
+    me.salt = uid(8); me.hash = hash(pw, me.salt); delete me.mustChange; if (me.invite) delete me.invite; if (!me.joined) me.joined = new Date().toISOString(); save();
+    return send(res, 200, { ok: true, user: pubUser(me) });
+  }
   if (p === '/api/logout' && M === 'POST') { const m = /^Bearer (\w+)$/.exec(req.headers.authorization); delete DB.sessions[m[1]]; save(); return send(res, 200, { ok: true }); }
+  if (me.mustChange && p !== '/api/logout') return send(res, 403, { error: 'Set your own password first.', mustChange: true });
   if (p === '/api/upload' && M === 'POST') { const b = await readBody(req); return send(res, 200, { url: saveImage(b.data) }); }
 
   /* super-only */
@@ -224,7 +234,7 @@ async function api(req, res, u) {
     const admins = () => DB.users.filter(x => x.team === team && x.role === 'admin');
     const host = String(req.headers.host || '').split(':')[0].toLowerCase(), t = teamBy(team);
     const origin = (/^(localhost|127\.)/.test(host) ? 'http://' : 'https://') + (req.headers.host || t.host);
-    const view = (x) => ({ id: x.id, name: x.name, username: x.username, status: x.invite ? 'invited' : 'active', link: x.invite && x.invite.exp > Date.now() ? origin + '/admin?invite=' + x.invite.token : null, joined: x.joined || null });
+    const view = (x) => ({ id: x.id, name: x.name, username: x.username, status: x.invite || x.mustChange ? 'invited' : 'active', link: x.invite && x.invite.exp > Date.now() ? origin + '/admin?invite=' + x.invite.token : null, joined: x.joined || null });
     const invite = (x) => { x.invite = { token: uid(16), exp: Date.now() + INVITE_DAYS * DAY }; };
     if (p === '/api/patron/admins' && M === 'GET') return send(res, 200, { max: MAX_ADMINS, defaultPassword: DEFAULT_PW, admins: admins().map(view) });
     if (p === '/api/patron/admins' && M === 'POST') {
@@ -233,7 +243,7 @@ async function api(req, res, u) {
       if (!un) return send(res, 400, { error: 'Enter a Kenyan phone number, like 0712345678.' });
       if (admins().length >= MAX_ADMINS) return send(res, 400, { error: 'You already have ' + MAX_ADMINS + ' admins. Remove one to add another.' });
       if (DB.users.some(x => x.username === un)) return send(res, 400, { error: 'That phone number already has an account.' });
-      const x = mkUser(un, DEFAULT_PW, 'admin', team, name); x.addedBy = me.id; x.added = new Date().toISOString(); invite(x);
+      const x = mkUser(un, DEFAULT_PW, 'admin', team, name); x.mustChange = true; x.addedBy = me.id; x.added = new Date().toISOString(); invite(x);
       DB.users.push(x); save(); return send(res, 200, view(x));
     }
     let am;
@@ -241,7 +251,7 @@ async function api(req, res, u) {
       const x = admins().find(a => a.id === am[1]); if (!x) return send(res, 404, { error: 'Admin not found' });
       if (M === 'DELETE' && !am[2]) { DB.users.splice(DB.users.indexOf(x), 1); Object.keys(DB.sessions).forEach(k => { if (DB.sessions[k].uid === x.id) delete DB.sessions[k]; }); save(); return send(res, 200, { ok: true }); }
       if (M === 'POST' && am[2] === 'link') { invite(x); save(); return send(res, 200, view(x)); }
-      if (M === 'POST' && am[2] === 'reset') { x.salt = uid(8); x.hash = hash(DEFAULT_PW, x.salt); invite(x); Object.keys(DB.sessions).forEach(k => { if (DB.sessions[k].uid === x.id) delete DB.sessions[k]; }); save(); return send(res, 200, view(x)); }
+      if (M === 'POST' && am[2] === 'reset') { x.salt = uid(8); x.hash = hash(DEFAULT_PW, x.salt); x.mustChange = true; invite(x); Object.keys(DB.sessions).forEach(k => { if (DB.sessions[k].uid === x.id) delete DB.sessions[k]; }); save(); return send(res, 200, view(x)); }
     }
     return send(res, 404, { error: 'not found' });
   }

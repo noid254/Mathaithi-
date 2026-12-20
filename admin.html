@@ -33,7 +33,9 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}th{font:700 10.5px In
 <div id="login" class="login"><h1>Club admin</h1><p class="note" style="margin-bottom:16px">Sign in to manage your team.</p>
 <form id="lf"><label for="u">Username or phone</label><input id="u" autocomplete="username" autocapitalize="none" required><label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required><button class="btn" style="width:100%;margin-top:16px" type="submit">Sign in</button><div class="err" id="le"></div></form></div>
 <div id="inv" class="login" hidden><h1>Admin sign-up</h1><p class="note" id="invt" style="margin-bottom:16px">Checking your link...</p>
-<form id="invf" hidden><label for="in">Your name</label><input id="in" required><label for="iu">User name (your phone)</label><input id="iu" readonly><label for="ip">Password</label><input id="ip" type="text" autocomplete="new-password" required><p class="note" id="ipn" style="margin-top:6px"></p><button class="btn" style="width:100%;margin-top:16px" type="submit">Finish sign-up</button><div class="err" id="ie"></div></form></div>
+<form id="invf" hidden><label for="in">Your name</label><input id="in" required><label for="iu">User name (your phone)</label><input id="iu" readonly><label for="ip">Choose your password (6 or more characters)</label><input id="ip" type="password" autocomplete="new-password" required><p class="note" id="ipn" style="margin-top:6px"></p><button class="btn" style="width:100%;margin-top:16px" type="submit">Finish sign-up</button><div class="err" id="ie"></div></form></div>
+<div id="pwset" class="login" hidden><h1>Set your password</h1><p class="note" style="margin-bottom:16px">Welcome. Before you start, choose your own password. You will use it with your user name every time you sign in.</p>
+<form id="pwf"><label for="pw1">New password (6 or more characters)</label><input id="pw1" type="password" autocomplete="new-password" required><label for="pw2">Type it again</label><input id="pw2" type="password" autocomplete="new-password" required><button class="btn" style="width:100%;margin-top:16px" type="submit">Save password</button><div class="err" id="pwe"></div></form></div>
 <div id="app" hidden><div class="bar"><div class="in"><div style="flex:1"><b id="ttl">Admin</b><br><small id="who"></small></div><button class="chip" id="back" hidden>&larr; Super</button><button class="chip" id="out">Sign out</button></div><div class="tabs" id="tabs"></div></div><div class="wrap" id="main"></div></div>
 <div class="toast" id="toast"></div>
 <script>
@@ -47,12 +49,13 @@ var loc=function(i){var d=new Date(i||Date.now()),p=function(n){return ('0'+n).s
 var tT;function toast(m){var t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(tT);tT=setTimeout(function(){t.classList.remove('show')},2200)}
 function api(path,o){o=o||{};var u=path+(CTX&&path.indexOf('/api/super')!==0?(path.indexOf('?')>0?'&':'?')+'team='+CTX:'');
   return fetch(u,{method:o.method||'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok},body:o.body?JSON.stringify(o.body):undefined}).then(function(r){return r.json().then(function(j){if(!r.ok){if(r.status===401){signOut();}throw new Error(j.error||'Error')}return j})})}
-function signOut(){tok=null;try{sessionStorage.removeItem('tok')}catch(e){}$('#app').hidden=true;$('#login').hidden=false}
+function signOut(){tok=null;try{sessionStorage.removeItem('tok')}catch(e){}$('#app').hidden=true;$('#pwset').hidden=true;$('#login').hidden=false}
 /* login */
 $('#lf').onsubmit=function(e){e.preventDefault();fetch('/api/login',{method:'POST',body:JSON.stringify({username:$('#u').value,password:$('#p').value})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error);return j})}).then(function(j){tok=j.token;ME=j.user;try{sessionStorage.setItem('tok',tok)}catch(e){}start()}).catch(function(e){$('#le').textContent=e.message})};
+$('#pwf').onsubmit=function(e){e.preventDefault();if($('#pw1').value!==$('#pw2').value){$('#pwe').textContent='The two passwords do not match.';return}api('/api/password',{method:'POST',body:{password:$('#pw1').value}}).then(function(j){ME=j.user;toast('Password saved');start()}).catch(function(er){$('#pwe').textContent=er.message})};
 $('#out').onclick=function(){api('/api/logout',{method:'POST'}).catch(function(){});signOut()};
 $('#back').onclick=function(){CTX=null;TAB='overview';start(true)};
-function start(keep){$('#login').hidden=true;$('#app').hidden=false;$('#who').textContent=ME.name+' · '+({super:'Super admin',patron:'Patron',admin:'Team admin'}[ME.role]||'Admin');
+function start(keep){$('#login').hidden=true;if(ME.mustChange){$('#app').hidden=true;$('#pwset').hidden=false;return}$('#pwset').hidden=true;$('#app').hidden=false;$('#who').textContent=ME.name+' · '+({super:'Super admin',patron:'Patron',admin:'Team admin'}[ME.role]||'Admin');
   if(ME.role!=='super')CTX=null;
   $('#back').hidden=!(ME.role==='super'&&CTX);
   if(!keep||!TAB)TAB=ME.role==='super'&&!CTX?'overview':'dash';tabs();show()}
@@ -87,9 +90,9 @@ V.orders=function(){return api('/api/admin/orders').then(function(os){$('#main')
 function orderTable(os,showTeam){if(!os.length)return '<p class="note">No orders yet.</p>';return '<table><tr><th>Order</th>'+(showTeam?'<th>Team</th>':'')+'<th>Items</th><th class="num">Total</th><th class="num">To club</th><th>Status</th></tr>'+os.map(function(o){return '<tr><td><b>'+esc(o.id)+'</b><br><small class="note">'+fd(o.at)+'<br>'+esc(o.name)+'</small></td>'+(showTeam?'<td>'+esc(o.team)+'</td>':'')+'<td>'+o.items.map(function(i){return esc(i.title)+(i.detail?' <span class="note">('+esc(i.detail)+')</span>':'')}).join('<br>')+'</td><td class="num">'+KES(o.total)+'</td><td class="num">'+KES(o.club)+'</td><td>'+(showTeam?'<select data-ost="'+o.id+'" style="min-height:34px;padding:4px">'+['new','processed','shipped','cancelled'].map(function(s){return '<option'+(o.status===s?' selected':'')+'>'+s+'</option>'}).join('')+'</select>':'<span class="pill '+(o.status==='new'?'y':'g')+'">'+o.status+'</span>')+'</td></tr>'}).join('')+'</table>'}
 V.fans=function(){return api('/api/admin/fans').then(function(fs){$('#main').innerHTML='<h1 style="font-size:36px;margin-top:6px">Fans</h1><div class="card">'+(fs.length?fs.map(function(f){return '<div class="row"><div><b>'+esc(f.name)+'</b><br><small>'+esc(f.phone)+(f.sms?' · SMS ok':'')+'</small></div><small>'+fd(f.at)+'</small></div>'}).join(''):'<p class="note">No fan sign-ups yet.</p>')+'</div>'})};
 /* ---------- patron: admins ---------- */
-function waLink(a){return 'https://wa.me/254'+a.username.slice(1)+'?text='+encodeURIComponent('Hi '+a.name+', you are now an admin of the club site. Sign up here: '+a.link+' (user name: '+a.username+', password: admin until you change it)')}
+function waLink(a){return 'https://wa.me/254'+a.username.slice(1)+'?text='+encodeURIComponent('Hi '+a.name+', you are now an admin of the club site. Sign up here: '+a.link+' (user name: '+a.username+'. You will choose your own password.)')}
 V.admins=function(){return api('/api/patron/admins').then(function(r){var as=r.admins,full=as.length>=r.max;window._as=as;
-  $('#main').innerHTML='<h1 style="font-size:36px;margin-top:6px">Admins</h1><p class="note">You can have up to '+r.max+' admins ('+as.length+' now). Each admin signs in with their phone number as the user name. Their password is "'+esc(r.defaultPassword)+'" until they change it from their sign-up link.</p>'
+  $('#main').innerHTML='<h1 style="font-size:36px;margin-top:6px">Admins</h1><p class="note">You can have up to '+r.max+' admins ('+as.length+' now). Each admin signs in with their phone number as the user name. They first sign in with the password "'+esc(r.defaultPassword)+'" (or open their sign-up link) and must then choose their own password.</p>'
   +'<div class="card">'+(as.length?as.map(function(a){return '<div class="row" style="flex-wrap:wrap"><div><b>'+esc(a.name)+'</b> <span class="pill '+(a.status==='active'?'g':'y')+'">'+(a.status==='active'?'Signed up':'Invited')+'</span><br><small>'+esc(a.username)+'</small>'+(a.link?'<br><small style="word-break:break-all">'+esc(a.link)+'</small>':'')+'</div><div style="display:flex;gap:6px;flex-wrap:wrap">'
     +(a.link?'<button class="btn sm" data-copy="'+a.id+'">Copy link</button><a class="btn sm dk" target="_blank" rel="noopener" href="'+esc(waLink(a))+'">WhatsApp</a>':'<button class="btn sm dk" data-relink="'+a.id+'">New link</button>')
     +'<button class="btn sm dk" data-reset="'+a.id+'">Reset password</button><button class="btn sm bad" data-adel="'+a.id+'">Remove</button></div></div>'}).join(''):'<p class="note">No admins yet.</p>')+'</div>'
@@ -121,7 +124,7 @@ main.addEventListener('click',function(e){var b=e.target.closest('button');if(!b
   if(g('data-gdel')){flash(api('/api/admin/gallery/'+g('data-gdel'),{method:'DELETE'}));return}
   if(g('data-copy')){var ca=window._as.filter(function(x){return x.id===g('data-copy')})[0];if(ca&&ca.link)copyText(ca.link);return}
   if(g('data-relink')){flash(api('/api/patron/admins/'+g('data-relink')+'/link',{method:'POST'}));return}
-  if(g('data-reset')){if(confirm('Set this admin\'s password back to "admin" and make a new sign-up link?'))flash(api('/api/patron/admins/'+g('data-reset')+'/reset',{method:'POST'}));return}
+  if(g('data-reset')){if(confirm('Set this admin\'s password back to "admin" and make a new sign-up link? They will choose a new password when they next sign in.'))flash(api('/api/patron/admins/'+g('data-reset')+'/reset',{method:'POST'}));return}
   if(g('data-adel')){if(confirm('Remove this admin? They will be signed out.'))flash(api('/api/patron/admins/'+g('data-adel'),{method:'DELETE'}));return}
   if(g('data-tog')){var t=g('data-tog').split(':');flash(api('/api/super/teams/'+t[0],{method:'PUT',body:{active:t[1]==='1'}}));return}
   if(g('data-pw')){var pw=prompt('New password for this team (6+ characters)');if(pw)flash(api('/api/super/teams/'+g('data-pw'),{method:'PUT',body:{newPass:pw}}));return}
@@ -143,8 +146,8 @@ main.addEventListener('submit',function(e){e.preventDefault();var f=e.target,v=f
 var INV=(location.search.match(/[?&]invite=(\w+)/)||[])[1];
 if(INV){$('#login').hidden=true;$('#inv').hidden=false;
   fetch('/api/invite/'+INV).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error);return j})}).then(function(j){
-    $('#invt').textContent='You have been added as an admin of '+j.team+'. Check your name, then keep the password "'+j.defaultPassword+'" or type your own.';
-    $('#in').value=j.name;$('#iu').value=j.username;$('#ip').value=j.defaultPassword;$('#ipn').textContent='Sign in later with '+j.username+' and this password.';$('#invf').hidden=false})
+    $('#invt').textContent='You have been added as an admin of '+j.team+'. Check your name and choose your own password.';
+    $('#in').value=j.name;$('#iu').value=j.username;$('#ipn').textContent='Sign in later with '+j.username+' and this password.';$('#invf').hidden=false})
   .catch(function(e){$('#invt').textContent=e.message;$('#invt').className='err'});
   $('#invf').onsubmit=function(e){e.preventDefault();fetch('/api/invite/'+INV,{method:'POST',body:JSON.stringify({name:$('#in').value,password:$('#ip').value})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error);return j})}).then(function(j){tok=j.token;ME=j.user;try{sessionStorage.setItem('tok',tok)}catch(e){}history.replaceState(null,'','/admin');$('#inv').hidden=true;start()}).catch(function(er){$('#ie').textContent=er.message})};
 }
