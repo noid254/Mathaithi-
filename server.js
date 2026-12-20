@@ -10,6 +10,11 @@ const hash = (pw, salt) => crypto.scryptSync(String(pw), salt, 32).toString('hex
 const mkUser = (username, pw, role, team, name) => { const salt = uid(8); return { id: uid(4), username, salt, hash: hash(pw, salt), role, team: team || null, name }; };
 const DAY = 864e5;
 const normPh = (p) => String(p || '').replace(/\D/g, '').slice(-9);
+/* Phone user names are kept as 07XXXXXXXX so 0720..., +254720... and 720... all sign in to the same account. */
+const phoneUser = (p) => { const d = String(p || '').replace(/\D/g, ''); return /^(?:254|0)?[17]\d{8}$/.test(d) ? '0' + d.slice(-9) : null; };
+const DEFAULT_PW = 'admin', MAX_ADMINS = 5, INVITE_DAYS = 7;
+/* The Patron runs the Mathaithi site: full team admin, plus adding and removing up to MAX_ADMINS admins. */
+const PATRON = { team: process.env.PATRON_TEAM || 'mathaithi', phone: process.env.PATRON_PHONE || '0720706440' };
 
 function seed() {
   const now = Date.now(), sat = (k) => { const d = new Date(now + k * DAY); d.setHours(15, 0, 0, 0); return d.toISOString(); };
@@ -78,6 +83,15 @@ let DB;
 function load() { try { DB = JSON.parse(fs.readFileSync(DBF, 'utf8')); } catch (e) { DB = seed(); save(); } }
 function save() { const t = DBF + '.tmp'; fs.writeFileSync(t, JSON.stringify(DB)); fs.renameSync(t, DBF); }
 load();
+function ensurePatron() {
+  const un = phoneUser(PATRON.phone);
+  if (!un || !DB.teams.some(t => t.id === PATRON.team) || DB.users.some(u => u.role === 'patron' && u.team === PATRON.team)) return;
+  const u = DB.users.find(x => x.username === un);
+  if (u) { u.role = 'patron'; u.team = PATRON.team; u.name = u.name || 'Patron'; }
+  else DB.users.push(mkUser(un, DEFAULT_PW, 'patron', PATRON.team, 'Patron'));
+  save(); console.log('Patron account ready: ' + un);
+}
+ensurePatron();
 
 /* ---------- helpers ---------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -106,7 +120,7 @@ async function api(req, res, u) {
   const p = u.pathname, q = Object.fromEntries(u.searchParams), M = req.method;
   if (p === '/api/login' && M === 'POST') {
     const ip = req.socket.remoteAddress, f = fails[ip] || { n: 0, t: 0 }; if (f.n >= 8 && Date.now() - f.t < 6e4) return send(res, 429, { error: 'Too many tries. Wait a minute.' });
-    const b = await readBody(req, 1e4), us = DB.users.find(x => x.username === clean(b.username, 40).toLowerCase());
+    const b = await readBody(req, 1e4), un = clean(b.username, 40).trim().toLowerCase(), us = DB.users.find(x => x.username === (phoneUser(un) || un));
     if (!us || hash(b.password, us.salt) !== us.hash) { fails[ip] = { n: f.n + 1, t: Date.now() }; return send(res, 401, { error: 'Wrong username or password' }); }
     delete fails[ip]; const tok = uid(16); DB.sessions[tok] = { uid: us.id, exp: Date.now() + 7 * DAY }; save();
     return send(res, 200, { token: tok, user: { name: us.name, role: us.role, team: us.team, username: us.username } });
@@ -139,6 +153,21 @@ async function api(req, res, u) {
     const d = Object.assign({}, f.blob || {}); d.name = f.name || d.name || 'Fan'; d.owns = !!(owns || d.owns);
     return send(res, 200, { found: true, fan: d });
   }
+  let im;
+  if ((im = /^\/api\/invite\/(\w{20,64})$/.exec(p))) {
+    const us = DB.users.find(x => x.invite && x.invite.token === im[1]);
+    if (!us || us.invite.exp < Date.now()) return send(res, 404, { error: 'This sign-up link has expired or was already used. Ask the Patron for a new one.' });
+    const t = teamBy(us.team) || {};
+    if (M === 'GET') return send(res, 200, { name: us.name, username: us.username, team: t.name || us.team, defaultPassword: DEFAULT_PW });
+    if (M === 'POST') {
+      const b = await readBody(req, 1e4), pw = String(b.password == null ? '' : b.password);
+      if (pw.length < 5 || pw.length > 60) return send(res, 400, { error: 'Password must be 5 to 60 characters.' });
+      if (b.name) us.name = clean(b.name, 60).trim() || us.name;
+      us.salt = uid(8); us.hash = hash(pw, us.salt); delete us.invite; us.joined = new Date().toISOString();
+      const tok = uid(16); DB.sessions[tok] = { uid: us.id, exp: Date.now() + 7 * DAY }; save();
+      return send(res, 200, { token: tok, user: { name: us.name, role: us.role, team: us.team, username: us.username } });
+    }
+  }
   const me = userOf(req); if (!me) return send(res, 401, { error: 'login required' });
   if (p === '/api/me') return send(res, 200, { name: me.name, role: me.role, team: me.team, username: me.username });
   if (p === '/api/logout' && M === 'POST') { const m = /^Bearer (\w+)$/.exec(req.headers.authorization); delete DB.sessions[m[1]]; save(); return send(res, 200, { ok: true }); }
@@ -164,7 +193,7 @@ async function api(req, res, u) {
     if ((m = /^\/api\/super\/teams\/(\w+)$/.exec(p)) && M === 'PUT') {
       const t = teamBy(m[1]); if (!t) return send(res, 404, {}); const b = await readBody(req, 1e5);
       if ('active' in b) t.active = !!b.active; if (b.name) t.name = clean(b.name, 60); if (b.primary && /^#[0-9a-f]{6}$/i.test(b.primary)) t.primary = b.primary; if ('host' in b) t.host = clean(b.host, 80).toLowerCase(); if (b.crest) t.crest = clean(b.crest, 200);
-      if (b.newPass) { if (String(b.newPass).length < 6) return send(res, 400, { error: 'Password 6+ chars' }); const us = DB.users.find(x => x.team === t.id); if (us) { us.salt = uid(8); us.hash = hash(b.newPass, us.salt); } }
+      if (b.newPass) { if (String(b.newPass).length < 6) return send(res, 400, { error: 'Password 6+ chars' }); const us = DB.users.find(x => x.team === t.id && x.role === 'admin'); if (us) { us.salt = uid(8); us.hash = hash(b.newPass, us.salt); } }
       save(); return send(res, 200, { ok: true });
     }
     if (p === '/api/super/settings' && M === 'PUT') {
@@ -190,6 +219,32 @@ async function api(req, res, u) {
   /* team admin (super may act on any team via ?team=) */
   const team = me.role === 'super' ? clean(q.team, 30) : me.team; if (!team || !teamBy(team)) return send(res, 400, { error: 'team required' });
   const mine = (arr) => arr.filter(x => x.team === team);
+  if (p.startsWith('/api/patron/')) {
+    if (me.role !== 'patron' && me.role !== 'super') return send(res, 403, { error: 'Only the Patron can manage admins' });
+    const admins = () => DB.users.filter(x => x.team === team && x.role === 'admin');
+    const host = String(req.headers.host || '').split(':')[0].toLowerCase(), t = teamBy(team);
+    const origin = (/^(localhost|127\.)/.test(host) ? 'http://' : 'https://') + (req.headers.host || t.host);
+    const view = (x) => ({ id: x.id, name: x.name, username: x.username, status: x.invite ? 'invited' : 'active', link: x.invite && x.invite.exp > Date.now() ? origin + '/admin?invite=' + x.invite.token : null, joined: x.joined || null });
+    const invite = (x) => { x.invite = { token: uid(16), exp: Date.now() + INVITE_DAYS * DAY }; };
+    if (p === '/api/patron/admins' && M === 'GET') return send(res, 200, { max: MAX_ADMINS, defaultPassword: DEFAULT_PW, admins: admins().map(view) });
+    if (p === '/api/patron/admins' && M === 'POST') {
+      const b = await readBody(req, 1e4), un = phoneUser(b.phone), name = clean(b.name, 60).trim();
+      if (!name) return send(res, 400, { error: 'Enter the admin\'s name.' });
+      if (!un) return send(res, 400, { error: 'Enter a Kenyan phone number, like 0712345678.' });
+      if (admins().length >= MAX_ADMINS) return send(res, 400, { error: 'You already have ' + MAX_ADMINS + ' admins. Remove one to add another.' });
+      if (DB.users.some(x => x.username === un)) return send(res, 400, { error: 'That phone number already has an account.' });
+      const x = mkUser(un, DEFAULT_PW, 'admin', team, name); x.addedBy = me.id; x.added = new Date().toISOString(); invite(x);
+      DB.users.push(x); save(); return send(res, 200, view(x));
+    }
+    let am;
+    if ((am = /^\/api\/patron\/admins\/(\w+)(?:\/(link|reset))?$/.exec(p))) {
+      const x = admins().find(a => a.id === am[1]); if (!x) return send(res, 404, { error: 'Admin not found' });
+      if (M === 'DELETE' && !am[2]) { DB.users.splice(DB.users.indexOf(x), 1); Object.keys(DB.sessions).forEach(k => { if (DB.sessions[k].uid === x.id) delete DB.sessions[k]; }); save(); return send(res, 200, { ok: true }); }
+      if (M === 'POST' && am[2] === 'link') { invite(x); save(); return send(res, 200, view(x)); }
+      if (M === 'POST' && am[2] === 'reset') { x.salt = uid(8); x.hash = hash(DEFAULT_PW, x.salt); invite(x); Object.keys(DB.sessions).forEach(k => { if (DB.sessions[k].uid === x.id) delete DB.sessions[k]; }); save(); return send(res, 200, view(x)); }
+    }
+    return send(res, 404, { error: 'not found' });
+  }
   if (p === '/api/admin/summary') return send(res, 200, Object.assign(summary(team), { settings: { share: DB.settings.share, jerseyPrice: DB.settings.jerseyPrice }, payouts: DB.payouts.filter(x => x.team === team).reverse(), team: teamBy(team) }));
   if (p === '/api/admin/orders') return send(res, 200, mine(DB.orders).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 200));
   if (p === '/api/admin/fans') return send(res, 200, mine(DB.fans).slice().reverse().slice(0, 200).map(f => ({ id: f.id, name: f.name || 'Fan', phone: f.phone, sms: f.sms, at: f.at, points: f.blob ? f.blob.points : 0, owns: !!(f.blob && f.blob.owns) })));
