@@ -1,6 +1,29 @@
 # Mathaithi United FC
 
-Static club site (index.html + img/). Deploy to mathaithi.tukosoko.com via Cloudflare Pages or Netlify (no build step, publish directory = root).
+Club site for mathaithi.tukosoko.com. `server.js` (Node, no dependencies) serves the site and its API on 127.0.0.1 (`PORT`, default 3010) behind the web server's proxy. Data lives in `data/db.json`, uploaded photos in `uploads/`. On the server it runs as the pm2 app `mathaithi-api` in `/var/www/mathaithi`.
+
+## Content
+
+Everything on the public site comes from the admin console at `/admin`: fixtures and results, news, gallery photos and (from the super console) shop items. A fresh install starts empty. There is no squad list yet, so the Players page says it is coming soon.
+
+The site takes no payments. Orders, and the Join, Train, Support and Sponsor forms, are saved for the club: orders under **Orders**, the forms under **Requests**. The club calls each person back.
+
+## Sample content from the demo build
+
+`tools/remove-sample-content.js` removes the demo posts, results, fixtures, orders, sample teams and sample logins from `data/db.json` and keeps everything real. Stop the site first, or the running server writes the old data back:
+
+```
+pm2 stop mathaithi-api
+node tools/remove-sample-content.js           # shows what it would remove
+node tools/remove-sample-content.js --apply   # backs up data/db.json, then removes it
+pm2 start mathaithi-api
+```
+
+Add `--remove-products` to also remove the six demo shop items, and `--remove-photos` to remove the four demo gallery entries.
+
+## Sample logins
+
+At start-up the server switches off any account still on its demo password (`super`, `coach`, `rovers`, `stars`). To use the super console again, start the server once with `SUPER_PASSWORD` set to a new password of 8+ characters.
 
 ## Patron and admins
 
