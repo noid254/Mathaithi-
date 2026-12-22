@@ -24,7 +24,7 @@ function seed() {
   return {
     settings: { jerseyPrice: 1650, share: { shirt: 35, merch: 35, ticket: 90 }, fanDiscount: 10 },
     teams: [{ id: 'mathaithi', name: 'Mathaithi United', short: 'MU', est: 2000, motto: 'Pride of the Community', primary: '#f6c400', crest: 'img/crest.png', host: 'mathaithi.tukosoko.com', active: true }],
-    users: [], products: [], matches: [], posts: [], gallery: [], orders: [], payouts: [], fans: [], requests: [], sessions: {}
+    users: [], products: [], matches: [], posts: [], gallery: [], people: [], orders: [], payouts: [], fans: [], requests: [], sessions: {}
   };
 }
 function addOrder(db, team, items, name, phone, fan, at, status) {
@@ -48,7 +48,7 @@ function load() {
   if (raw == null) { DB = seed(); save(); return; }
   /* Never replace real data with an empty start because the file could not be read: stop and say why. */
   try { DB = JSON.parse(raw); } catch (e) { console.error('data/db.json is not valid JSON, so the server will not start. Restore it from a backup. ' + e.message); process.exit(1); }
-  ['users', 'products', 'matches', 'posts', 'gallery', 'orders', 'payouts', 'fans', 'requests'].forEach(k => { if (!Array.isArray(DB[k])) DB[k] = []; });
+  ['users', 'products', 'matches', 'posts', 'gallery', 'people', 'orders', 'payouts', 'fans', 'requests'].forEach(k => { if (!Array.isArray(DB[k])) DB[k] = []; });
   DB.sessions = DB.sessions || {}; const now = Date.now(); Object.keys(DB.sessions).forEach(k => { if (!DB.sessions[k] || DB.sessions[k].exp < now) delete DB.sessions[k]; });
 }
 function save() { const t = DBF + '.tmp'; fs.writeFileSync(t, JSON.stringify(DB)); fs.renameSync(t, DBF); }
@@ -87,6 +87,12 @@ const readBody = (req, max) => new Promise((ok, no) => { let n = 0, b = []; req.
 const clean = (s, n) => String(s == null ? '' : s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, n || 200);
 const num = (v, d) => { v = +v; return isFinite(v) ? v : (d || 0); };
 const teamBy = (id) => DB.teams.find(t => t.id === id);
+/* Team page: leaders, staff, players, sponsors. "order" lets admins move someone up within their group. */
+const GROUPS = ['leader', 'staff', 'player', 'sponsor'];
+const peopleOrder = (a, b) => (GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group)) || ((a.order || 0) - (b.order || 0)) || String(a.name).localeCompare(String(b.name));
+/* Club details the admins set under Club info: WhatsApp group, phone, academy details, about text. */
+const WA_OK = /^https:\/\/(chat\.whatsapp\.com\/[A-Za-z0-9]{10,40}|wa\.me\/\d{9,15})(\?[\w=&%.-]*)?$/;
+const clubInfo = (t) => { const i = t.info || {}; return { whatsapp: i.whatsapp || '', phone: i.phone || '', about: i.about || '', academy: i.academy || { ages: '', days: '', venue: '', about: '' } }; };
 const hostTeam = (req, q) => { if (q.team) { const t = teamBy(q.team); if (t && t.active) return t; } const h = String(req.headers.host || '').split(':')[0].toLowerCase(); return DB.teams.find(t => t.active && t.host === h) || teamBy('mathaithi'); };
 function userOf(req) { const m = /^Bearer (\w+)$/.exec(req.headers.authorization || ''); if (!m) return null; const s = DB.sessions[m[1]]; if (!s || s.exp < Date.now()) return null; const us = DB.users.find(u => u.id === s.uid); return us && !us.locked ? us : null; }
 /* The app sits behind a proxy on 127.0.0.1, so the visitor's address comes from X-Forwarded-For. */
@@ -125,7 +131,8 @@ async function api(req, res, u) {
     return send(res, 200, { team: { id: t.id, name: t.name, short: t.short, est: t.est, motto: t.motto, primary: t.primary, crest: t.crest },
       settings: { jerseyPrice: S.jerseyPrice, shirtShare: S.share.shirt, fanDiscount: S.fanDiscount },
       products: DB.products.filter(x => x.active), matches: DB.matches.filter(m => m.team === t.id).sort((a, b) => a.date < b.date ? -1 : 1),
-      posts: DB.posts.filter(x => x.team === t.id).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 30), gallery: DB.gallery.filter(g => g.team === t.id).slice(-24).reverse() });
+      posts: DB.posts.filter(x => x.team === t.id).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 30), gallery: DB.gallery.filter(g => g.team === t.id).slice(-24).reverse(),
+      people: DB.people.filter(x => x.team === t.id).sort(peopleOrder), info: clubInfo(t) });
   }
   if (p === '/api/orders' && M === 'POST') {
     if (limited('order:' + clientIp(req), 20, 36e5)) return send(res, 429, { error: 'Too many orders from this connection. Try again later.' });
@@ -137,7 +144,7 @@ async function api(req, res, u) {
   if (p === '/api/requests' && M === 'POST') {
     if (limited('req:' + clientIp(req), 10, 36e5)) return send(res, 429, { error: 'Too many requests from this connection. Try again later.' });
     const b = await readBody(req, 2e4), t = teamBy(clean(b.team, 30)); if (!t || !t.active) return send(res, 400, { error: 'unknown team' });
-    const kind = ['join', 'session', 'sponsor', 'support'].includes(b.kind) ? b.kind : null, name = clean(b.name, 60).trim(), phone = clean(b.phone, 20).trim();
+    const kind = ['academy', 'join', 'session', 'sponsor', 'support'].includes(b.kind) ? b.kind : null, name = clean(b.name, 60).trim(), phone = clean(b.phone, 20).trim();
     if (!kind || !name || normPh(phone).length < 9) return send(res, 400, { error: 'Please add your name and a valid phone number.' });
     const details = {}; if (b.details && typeof b.details === 'object') Object.keys(b.details).slice(0, 8).forEach(k => { details[clean(k, 30)] = clean(b.details[k], 300); });
     if (DB.requests.length >= 5000) DB.requests.shift();
@@ -266,12 +273,21 @@ async function api(req, res, u) {
   let rq;
   if ((rq = /^\/api\/admin\/requests\/([\w-]+)$/.exec(p)) && M === 'PUT') { const r = DB.requests.find(x => x.id === rq[1] && x.team === team); if (!r) return send(res, 404, { error: 'not found' }); const b = await readBody(req, 1e4); if (['new', 'contacted', 'done'].includes(b.status)) r.status = b.status; save(); return send(res, 200, r); }
   if (p === '/api/admin/fans') return send(res, 200, mine(DB.fans).slice().reverse().slice(0, 200).map(f => ({ id: f.id, name: f.name || 'Fan', phone: f.phone, sms: f.sms, at: f.at, points: f.blob ? f.blob.points : 0, owns: !!(f.blob && f.blob.owns) })));
-  const coll = { matches: DB.matches, posts: DB.posts, gallery: DB.gallery };
-  let m = /^\/api\/admin\/(matches|posts|gallery)(?:\/(\w+))?(?:\/(rematch))?$/.exec(p);
+  if (p === '/api/admin/club' && M === 'GET') return send(res, 200, clubInfo(teamBy(team)));
+  if (p === '/api/admin/club' && M === 'PUT') {
+    const t = teamBy(team), b = await readBody(req, 2e4), i = clubInfo(t);
+    if ('whatsapp' in b) { const w = clean(b.whatsapp, 200).trim(); if (w && !WA_OK.test(w)) return send(res, 400, { error: 'Paste the WhatsApp group invite link, like https://chat.whatsapp.com/... (or a https://wa.me/254... link).' }); i.whatsapp = w; }
+    if ('phone' in b) { const ph = clean(b.phone, 20).trim(); if (ph && normPh(ph).length < 9) return send(res, 400, { error: 'Enter a valid phone number, like 0712345678.' }); i.phone = ph; }
+    if ('about' in b) i.about = clean(b.about, 3000);
+    if (b.academy && typeof b.academy === 'object') ['ages', 'days', 'venue', 'about'].forEach(k => { if (k in b.academy) i.academy[k] = clean(b.academy[k], k === 'about' ? 1500 : 120); });
+    t.info = i; save(); return send(res, 200, i);
+  }
+  const coll = { matches: DB.matches, posts: DB.posts, gallery: DB.gallery, people: DB.people };
+  let m = /^\/api\/admin\/(matches|posts|gallery|people)(?:\/(\w+))?(?:\/(rematch))?$/.exec(p);
   if (m) {
     const arr = coll[m[1]], kind = m[1];
     if (M === 'GET' && !m[2]) return send(res, 200, mine(arr).slice().sort((a, b) => (b.date || b.at || '') > (a.date || a.at || '') ? 1 : -1));
-    if (M === 'POST' && !m[2]) { const b = await readBody(req, 2e5), it = { id: uid(3), team }; fill(kind, it, b); if (kind === 'posts') it.at = new Date().toISOString(); arr.push(it); save(); return send(res, 200, it); }
+    if (M === 'POST' && !m[2]) { const b = await readBody(req, 2e5), it = { id: uid(3), team }; fill(kind, it, b); if (kind === 'people' && !it.name) return send(res, 400, { error: 'Enter a name.' }); if (kind === 'matches' && !it.status) it.status = 'fixture'; if (kind === 'posts') it.at = new Date().toISOString(); arr.push(it); save(); return send(res, 200, it); }
     const it = arr.find(x => x.id === m[2] && x.team === team); if (!it) return send(res, 404, { error: 'not found' });
     if (M === 'DELETE') { arr.splice(arr.indexOf(it), 1); save(); return send(res, 200, {}); }
     if (M === 'PUT') { const b = await readBody(req, 2e5); fill(kind, it, b); save(); return send(res, 200, it); }
@@ -287,6 +303,15 @@ function fill(kind, it, b) {
     if (it.status === 'result') { if ('sf' in b) it.sf = Math.max(0, Math.round(num(b.sf))); if ('sa' in b) it.sa = Math.max(0, Math.round(num(b.sa))); if ('att' in b) it.att = Math.max(0, Math.round(num(b.att))); }
     if (Array.isArray(b.photos)) it.photos = b.photos.filter(x => /^(uploads|img)\/[\w.\-]+$/.test(x)).slice(0, 8);
   } else if (kind === 'posts') { ['cat', 'title'].forEach(k => { if (k in b) it[k] = clean(b[k], 120); }); if ('body' in b) it.body = clean(b.body, 6000); if ('img' in b) it.img = /^(uploads|img)\/[\w.\-]+$/.test(b.img) ? b.img : null; }
+  else if (kind === 'people') {
+    if (GROUPS.includes(b.group)) it.group = b.group; else if (!it.group) it.group = 'player';
+    ['name', 'role', 'squad', 'position', 'tier'].forEach(k => { if (k in b) it[k] = clean(b[k], 60).trim(); });
+    if ('bio' in b) it.bio = clean(b.bio, 1500);
+    if ('number' in b) { const n = Math.round(num(b.number, 0)); it.number = n > 0 && n < 100 ? n : null; }
+    if ('order' in b) it.order = Math.round(num(b.order, 0));
+    if ('img' in b) it.img = /^(uploads|img)\/[\w.\-]+$/.test(b.img || '') ? b.img : null;
+    if ('link' in b) { const l = clean(b.link, 200).trim(); it.link = /^https:\/\/[\w.-]+\.[a-z]{2,}(\/[^\s<>"']*)?$/i.test(l) ? l : null; }
+  }
   else { if (/^(uploads|img)\/[\w.\-]+$/.test(b.url || '')) it.url = b.url; if ('caption' in b) it.caption = clean(b.caption, 80); }
 }
 
