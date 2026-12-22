@@ -80,3 +80,7 @@ FRIDAY_FROM=MATHAITHI          # Twilio: a sender name registered for Kenya (or 
 Kenyan networks don't accept Twilio texts from phone numbers, so a registered sender name is needed. The Fans tab in /admin shows how many fans said yes and the exact text that would go out this week.
 
 **Ticket points.** Tickets are paid when the club calls the buyer, so attendance points are given when an admin marks the order **paid** in the Orders tab: 20 points per ticket, once per order.
+
+## Install as an app
+
+The site is a Progressive Web App called **Mathaithi United**. `manifest.webmanifest` and the icons in `img/` (made from `img/crest.png`) let phones add it to the home screen; `sw.js` keeps it opening on a weak connection with the last news and fixtures. Visitors see a small "Get the app" card from their second page, at most once a week (iPhone users get the Share, Add to Home Screen steps), and the menu has "Get the app". After changing `sw.js`, bump its `VERSION` so phones pick up the new files.
