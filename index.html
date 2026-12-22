@@ -297,6 +297,7 @@ body{padding-bottom:calc(var(--tab) + env(safe-area-inset-bottom) + 12px + var(-
 </div>
 
 <div class="ov" id="sheetOv" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="ov" id="codeOv" hidden style="z-index:95"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="codeH"><button class="sx" id="codeX" aria-label="Close">&times;</button><div class="grab"></div><h2 id="codeH" style="font-size:30px">Check your texts</h2><p id="codeP" style="color:var(--mut);margin:6px 0 4px"></p><form id="codeForm"><label for="codeIn">6-digit code</label><input id="codeIn" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required style="letter-spacing:.4em;font-size:24px;text-align:center"><button class="btn blk" type="submit" style="margin-top:12px">Sign in</button></form><p class="note" id="codeMsg" style="margin-top:10px" aria-live="polite"></p><button class="sub" id="codeAgain" type="button" style="margin-top:6px;text-decoration:underline;color:var(--mut)">Send a new code</button></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
 (function(){
@@ -397,6 +398,7 @@ function merchArt(k){
   return jerseySVG({kit:'home',view:'front',uid:'m'+k})}
 
 /* fixtures / results / table */
+function rng(s){return function(){s=(s*1664525+1013904223)%4294967296;return s/4294967296}}
 function nextSat(){var d=new Date(),add=(6-d.getDay()+7)%7,t=new Date(d.getFullYear(),d.getMonth(),d.getDate()+add,15,0,0);if(t<=d)t.setDate(t.getDate()+7);return t}
 function fixtures(){if(!API)return [];var lim=Date.now()-3*36e5;return API.matches.filter(function(m){return m.status==='fixture'&&new Date(m.date).getTime()>lim}).map(mapM)}
 var fmtD=function(d){return d.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})},fmtT=function(d){return d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})};
@@ -406,16 +408,30 @@ var FAN=store.get('fan',null),cart=[],WALL=store.get('wall',[]);
 function tier(p){return p>=300?'Gold':p>=100?'Silver':'Bronze'}
 function cap(s){return String(s||'').toLowerCase().replace(/\b\w/g,function(c){return c.toUpperCase()})}
 function hasName(){return !!(FAN&&FAN.name&&FAN.name!=='Fan')}
-var syncT;function syncFan(){if(!FAN||!FAN.phone)return;clearTimeout(syncT);syncT=setTimeout(function(){try{fetch('/api/fans',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({team:CLUB.id,name:FAN.name,phone:FAN.phone,sms:FAN.sms,data:FAN})}).catch(function(){})}catch(e){}},300)}
+/* Fan sign-in token from the SMS code. Without it the server only lets a brand-new number join; it never hands out or changes an existing card. */
+var FTOK=store.get('fanTok',null);
+function fanHeaders(){var h={'Content-Type':'application/json'};if(FTOK)h['X-Fan-Token']=FTOK;return h}
+var syncT;function syncFan(){if(!FAN||!FAN.phone)return;clearTimeout(syncT);syncT=setTimeout(function(){try{fetch('/api/fans',{method:'POST',headers:fanHeaders(),body:JSON.stringify({team:CLUB.id,name:FAN.name,phone:FAN.phone,sms:FAN.sms,data:FAN})}).catch(function(){})}catch(e){}},300)}
 function saveFan(){store.set('fan',FAN);syncFan()}
 function newFan(name,phone,sms,via){
   var nm=(name||'').trim()||cap(J.name)||'Fan';
   FAN={name:nm,no:CLUB.short+'-'+String(Math.floor(1000+Math.random()*9000)),phone:phone,sms:!!sms,points:25,since:new Date().toISOString(),rem:{},checkins:0,owns:false,jersey:(J.name||J.num)?{kit:J.kit,name:J.name,num:J.num,size:J.size}:null,via:via};
   saveFan();renderTabs();renderTicker();renderHeader();toast('You are in the fan club'+(hasName()?', '+nm.split(' ')[0]:'')+'!')}
+/* Log in or join: we text a 6-digit code to the number and only open the card once the code matches.
+   If the club has not set up SMS yet, a new number can still join on this device. */
+function loadFan(phone,fan){FAN=Object.assign({name:'Fan',no:CLUB.short+'-'+String(Math.floor(1000+Math.random()*9000)),points:25,since:new Date().toISOString(),rem:{},checkins:0,jersey:null,owns:false,sms:true},fan,{phone:phone});store.set('fan',FAN);renderTabs();renderTicker();renderHeader()}
 function doLogin(phone,sms,cb){
-  function fresh(){newFan('',phone,sms,'login');cb(true)}
-  try{fetch('/api/fans/lookup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({team:CLUB.id,phone:phone})}).then(function(r){return r.json()}).then(function(j){
-    if(j&&j.found){FAN=Object.assign({name:'Fan',no:CLUB.short+'-'+String(Math.floor(1000+Math.random()*9000)),points:25,since:new Date().toISOString(),rem:{},checkins:0,jersey:null,owns:false,sms:true},j.fan,{phone:phone});store.set('fan',FAN);renderTabs();renderTicker();renderHeader();cb(false)}else fresh()}).catch(fresh)}catch(e){fresh()}}
+  postJSON('/api/fans/otp',{team:CLUB.id,phone:phone}).then(function(j){
+    if(j.sms===false){newFan('',phone,sms,'login');cb(true);return}
+    askCode(phone,sms,j.minutes||10,cb)}).catch(function(er){toast(er.message)})}
+var CODE=null;
+function askCode(phone,sms,mins,cb){CODE={phone:phone,sms:sms,cb:cb};$('#codeP').textContent='We sent a code to '+phone+'. It works for '+mins+' minutes.';$('#codeMsg').textContent='';$('#codeIn').value='';$('#codeOv').hidden=false;setTimeout(function(){$('#codeIn').focus()},80)}
+function closeCode(){$('#codeOv').hidden=true;CODE=null}
+$('#codeX').onclick=closeCode;$('#codeOv').addEventListener('click',function(e){if(e.target===this)closeCode()});
+$('#codeAgain').onclick=function(){if(!CODE)return;var c=CODE;$('#codeMsg').textContent='Sending...';postJSON('/api/fans/otp',{team:CLUB.id,phone:c.phone}).then(function(){$('#codeMsg').textContent='A new code is on its way.'}).catch(function(er){$('#codeMsg').textContent=er.message})};
+$('#codeForm').addEventListener('submit',function(e){e.preventDefault();e.stopPropagation();if(!CODE)return;var c=CODE,btn=$('#codeForm button');btn.disabled=true;
+  postJSON('/api/fans/verify',{team:CLUB.id,phone:c.phone,code:$('#codeIn').value,sms:c.sms}).then(function(j){btn.disabled=false;FTOK=j.token;store.set('fanTok',FTOK);closeCode();
+    if(j.fan){loadFan(c.phone,j.fan);c.cb(false)}else{newFan('',c.phone,c.sms,'login');c.cb(true)}}).catch(function(er){btn.disabled=false;$('#codeMsg').textContent=er.message})});
 function renderHeader(){var b=$('#loginBtn');if(!b)return;if(FAN){b.className='ib';b.setAttribute('aria-label','My account');b.innerHTML='<span class="av" style="width:30px;height:30px;font-size:13px">'+esc((hasName()?FAN.name:'F').charAt(0).toUpperCase())+'</span>'}else{b.className='btn sm';b.setAttribute('aria-label','Log in');b.textContent='Log in'}}
 function addPts(n){if(FAN){FAN.points+=n;saveFan()}}
 function barcode(seed){var s=0,r='';for(var i=0;i<seed.length;i++)s=(s*31+seed.charCodeAt(i))%9973;var x=0,g=rng(s+1);while(x<196){var w=1+Math.floor(g()*3);r+='<rect x="'+x+'" y="0" width="'+w+'" height="26" fill="currentColor"/>';x+=w+1+Math.floor(g()*3)}return '<svg class="bc" viewBox="0 0 200 26" preserveAspectRatio="none" aria-hidden="true">'+r+'</svg>'}
@@ -636,7 +652,7 @@ $('#chatForm').addEventListener('submit',function(e){e.preventDefault();var v=$(
 
 /* ---------- actions ---------- */
 var ACT={
- login:function(){closeSheet();FAN?openAccount():openLogin()},logout:function(){FAN=null;store.set('fan',null);closeSheet();renderHeader();renderTabs();renderTicker();route();toast('Signed out')},
+ login:function(){closeSheet();FAN?openAccount():openLogin()},logout:function(){if(FTOK){try{fetch('/api/fans/logout',{method:'POST',headers:fanHeaders()}).catch(function(){})}catch(e){}}FTOK=null;store.set('fanTok',null);FAN=null;store.set('fan',null);closeSheet();renderHeader();renderTabs();renderTicker();route();toast('Signed out')},
  close:closeSheet,jersey:function(){closeSheet();openJ()},cart:openCart,chat:function(){openChat()},
  ci:function(){var t=new Date().toDateString();if(FAN.last===t){toast('Already checked in today');return}FAN.last=t;FAN.checkins++;addPts(15);route();toast('Checked in. +15 points')},
  sms:function(){FAN.sms=!FAN.sms;saveFan();route();toast(FAN.sms?'Game-day alerts on':'Alerts off')},
@@ -669,7 +685,7 @@ document.addEventListener('click',function(e){
   act(b.getAttribute('data-act'))});
 $('#cartBtn').onclick=openCart;$('#homeBtn').onclick=function(){location.hash='#home'};
 
-function openLogin(){openSheet('<h2 style="font-size:32px">Log in or join</h2><p style="color:var(--mut);margin:6px 0">Enter your phone number. We use it to remind you of upcoming games and when the club needs your support.</p><form id="loginForm"><label for="lP">Phone number</label><input id="lP" type="tel" inputmode="tel" placeholder="07XX XXX XXX" required><label class="chk"><input type="checkbox" id="lS" checked> Text me game-day reminders</label><button class="btn blk" type="submit">Continue</button></form><p class="note" style="margin-top:10px">New here? The same step makes you a fan.</p>');setTimeout(function(){var i=$('#lP');i&&i.focus()},80)}
+function openLogin(){openSheet('<h2 style="font-size:32px">Log in or join</h2><p style="color:var(--mut);margin:6px 0">Enter your phone number. We text you a code to sign in, and use the number for game reminders and when the club needs your support.</p><form id="loginForm"><label for="lP">Phone number</label><input id="lP" type="tel" inputmode="tel" placeholder="07XX XXX XXX" required><label class="chk"><input type="checkbox" id="lS" checked> Text me game-day reminders</label><button class="btn blk" type="submit">Continue</button></form><p class="note" style="margin-top:10px">New here? The same step makes you a fan.</p>');setTimeout(function(){var i=$('#lP');i&&i.focus()},80)}
 function openAccount(){openSheet('<h2 style="font-size:32px">'+esc(hasName()?FAN.name:'My account')+'</h2><p class="note" style="margin:4px 0 14px">'+esc(FAN.phone)+' &middot; '+tier(FAN.points)+' &middot; '+FAN.points+' pts</p><div class="opts"><button class="btn blk" data-go="card">My card</button><button class="btn dk blk" data-act="jersey">'+(FAN.owns?'Order another jersey':'Design my jersey')+'</button><button class="btn dk blk" data-act="logout">Sign out</button></div>')}
 $('#loginBtn').onclick=function(){ACT.login()};
 /* ---------- menu ---------- */

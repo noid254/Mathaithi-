@@ -2,6 +2,9 @@
 /* Club-in-a-box API + static server. No dependencies. Data lives in data/db.json, photos in uploads/.
    Sample accounts left from the demo build are switched off at start-up (see lockSampleAccounts). */
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+/* Optional settings file: KEY=value lines in .env next to server.js (kept out of git). Values already set in the
+   environment win. Used for the SMS provider keys. */
+try { fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/).forEach(l => { const m = /^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/.exec(l); if (m && process.env[m[1]] == null) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2'); }); } catch (e) { /* no .env */ }
 const PORT = +process.env.PORT || 3010, ROOT = __dirname, DATA = path.join(ROOT, 'data'), UP = path.join(ROOT, 'uploads'), DBF = path.join(DATA, 'db.json');
 [DATA, UP].forEach(d => { if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true }); });
 
@@ -49,7 +52,8 @@ function load() {
   /* Never replace real data with an empty start because the file could not be read: stop and say why. */
   try { DB = JSON.parse(raw); } catch (e) { console.error('data/db.json is not valid JSON, so the server will not start. Restore it from a backup. ' + e.message); process.exit(1); }
   ['users', 'products', 'matches', 'posts', 'gallery', 'people', 'orders', 'payouts', 'fans', 'requests'].forEach(k => { if (!Array.isArray(DB[k])) DB[k] = []; });
-  DB.sessions = DB.sessions || {}; const now = Date.now(); Object.keys(DB.sessions).forEach(k => { if (!DB.sessions[k] || DB.sessions[k].exp < now) delete DB.sessions[k]; });
+  DB.sessions = DB.sessions || {}; DB.fanSessions = DB.fanSessions || {}; const now = Date.now();
+  [DB.sessions, DB.fanSessions].forEach(S => Object.keys(S).forEach(k => { if (!S[k] || S[k].exp < now) delete S[k]; }));
 }
 function save() { const t = DBF + '.tmp'; fs.writeFileSync(t, JSON.stringify(DB)); fs.renameSync(t, DBF); }
 load();
@@ -113,6 +117,41 @@ function saveImage(dataUrl) {
   const f = uid(8) + '.' + (m[1] === 'jpeg' ? 'jpg' : m[1]); fs.writeFileSync(path.join(UP, f), buf); return 'uploads/' + f;
 }
 
+/* ---------- fan sign-in by SMS code ---------- */
+/* SMS_PROVIDER picks how codes are sent: africastalking, twilio, or log (prints the code to the server log, for testing only).
+   With no provider set, fans can still join, but signing back in to an existing fan card is switched off. */
+const SMS = (process.env.SMS_PROVIDER || '').toLowerCase();
+const e164 = (p) => '+254' + normPh(p);
+async function sendSms(to, text) {
+  if (SMS === 'log') { console.log('[SMS to ' + to + '] ' + text); return; }
+  let r;
+  if (SMS === 'africastalking') {
+    const body = new URLSearchParams({ username: process.env.AT_USERNAME || '', to, message: text }); if (process.env.AT_SENDER_ID) body.set('from', process.env.AT_SENDER_ID);
+    const host = process.env.AT_USERNAME === 'sandbox' ? 'api.sandbox.africastalking.com' : 'api.africastalking.com';
+    r = await fetch('https://' + host + '/version1/messaging', { method: 'POST', headers: { apiKey: process.env.AT_API_KEY || '', Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
+    const j = await r.json().catch(() => ({})), rc = j.SMSMessageData && j.SMSMessageData.Recipients && j.SMSMessageData.Recipients[0];
+    if (!r.ok || !rc || !(rc.statusCode === 100 || rc.statusCode === 101 || rc.statusCode === 102)) throw new Error('Africa\'s Talking: ' + (rc ? rc.status : (j.SMSMessageData && j.SMSMessageData.Message) || r.status));
+    return;
+  }
+  if (SMS === 'twilio') {
+    const sid = process.env.TWILIO_ACCOUNT_SID || '', body = new URLSearchParams({ To: to, Body: text });
+    if (process.env.TWILIO_MESSAGING_SERVICE_SID) body.set('MessagingServiceSid', process.env.TWILIO_MESSAGING_SERVICE_SID); else body.set('From', process.env.TWILIO_FROM || '');
+    r = await fetch('https://api.twilio.com/2010-04-01/Accounts/' + encodeURIComponent(sid) + '/Messages.json', { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(sid + ':' + (process.env.TWILIO_AUTH_TOKEN || '')).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error('Twilio: ' + (j.code || r.status) + ' ' + (j.message || '')); }
+    return;
+  }
+  throw new Error('No SMS provider set');
+}
+if (SMS && !['log', 'africastalking', 'twilio'].includes(SMS)) console.error('SMS_PROVIDER "' + SMS + '" is not known. Use africastalking, twilio or log.');
+if (SMS === 'log') console.log('SMS_PROVIDER=log: sign-in codes are printed here, not texted. Use this for testing only.');
+const OTP = {}; /* key team:phone -> { hash, salt, exp, tries } (memory only; a restart just means asking for a new code) */
+const OTP_MIN = 10;
+function fanOf(req) { const t = String(req.headers['x-fan-token'] || ''); if (!/^\w{20,64}$/.test(t)) return null; const s = DB.fanSessions[t]; if (!s || s.exp < Date.now()) return null; return DB.fans.find(f => f.id === s.fid) || null; }
+function fanView(f) {
+  const ph = normPh(f.phone), owns = DB.orders.some(o => o.team === f.team && normPh(o.phone) === ph && o.status !== 'cancelled' && o.items.some(i => i.kind === 'shirt'));
+  const d = Object.assign({}, f.blob || {}); d.name = f.name || d.name || 'Fan'; d.owns = !!(owns || d.owns); d.phone = f.phone; return d;
+}
+
 /* ---------- API ---------- */
 async function api(req, res, u) {
   const p = u.pathname, q = Object.fromEntries(u.searchParams), M = req.method;
@@ -151,22 +190,49 @@ async function api(req, res, u) {
     const r = { id: 'REQ-' + uid(3).toUpperCase(), team: t.id, kind, name, phone, details, status: 'new', at: new Date().toISOString() };
     DB.requests.push(r); save(); return send(res, 200, { id: r.id });
   }
+  /* Fan card: joining is open, but changing or loading an existing card needs the fan's sign-in token (from the SMS code). */
   if (p === '/api/fans' && M === 'POST') {
-    const b = await readBody(req, 2e4), t = teamBy(clean(b.team, 30)); if (!t) return send(res, 400, { error: 'unknown team' });
-    const ph = normPh(b.phone); if (ph.length < 9) return send(res, 400, { error: 'bad phone' });
-    let f = DB.fans.find(x => x.team === t.id && normPh(x.phone) === ph);
-    if (!f) { f = { id: uid(4), team: t.id, phone: clean(b.phone, 20), at: new Date().toISOString() }; DB.fans.push(f); }
-    if (b.name != null) f.name = clean(b.name, 60); f.sms = !!b.sms;
-    if (b.data && typeof b.data === 'object') { const d = JSON.stringify(b.data); if (d.length < 6000) f.blob = b.data; }
+    const b = await readBody(req, 2e4), me = fanOf(req);
+    let f = me;
+    if (!f) {
+      const t = teamBy(clean(b.team, 30)); if (!t) return send(res, 400, { error: 'unknown team' });
+      const ph = normPh(b.phone); if (ph.length < 9) return send(res, 400, { error: 'bad phone' });
+      if (DB.fans.some(x => x.team === t.id && normPh(x.phone) === ph)) return send(res, 401, { error: 'This number already has a fan card. Sign in with the code we text you.', signIn: true });
+      if (limited('fan:' + clientIp(req), 10, 36e5)) return send(res, 429, { error: 'Too many sign-ups from this connection. Try again later.' });
+      f = { id: uid(4), team: t.id, phone: clean(b.phone, 20), at: new Date().toISOString() }; DB.fans.push(f);
+    }
+    if (b.name != null) f.name = clean(b.name, 60); if (b.sms != null) f.sms = !!b.sms;
+    if (b.data && typeof b.data === 'object') { const d = Object.assign({}, b.data); delete d.phone; delete d.token; if (JSON.stringify(d).length < 6000) f.blob = d; }
     save(); return send(res, 200, { ok: true });
   }
-  if (p === '/api/fans/lookup' && M === 'POST') {
-    const b = await readBody(req, 1e4), t = teamBy(clean(b.team, 30)), ph = normPh(b.phone); if (!t || ph.length < 9) return send(res, 400, { error: 'bad request' });
-    const f = DB.fans.find(x => x.team === t.id && normPh(x.phone) === ph); if (!f) return send(res, 200, { found: false });
-    const owns = DB.orders.some(o => o.team === t.id && normPh(o.phone) === ph && o.status !== 'cancelled' && o.items.some(i => i.kind === 'shirt'));
-    const d = Object.assign({}, f.blob || {}); d.name = f.name || d.name || 'Fan'; d.owns = !!(owns || d.owns);
-    return send(res, 200, { found: true, fan: d });
+  if (p === '/api/fans/otp' && M === 'POST') {
+    const b = await readBody(req, 1e4), t = teamBy(clean(b.team, 30)), ph = normPh(b.phone); if (!t || ph.length < 9) return send(res, 400, { error: 'Enter a valid Kenyan number.' });
+    if (!SMS) return send(res, 200, { sms: false });
+    if (limited('otpip:' + clientIp(req), 10, 36e5) || limited('otpph:' + t.id + ':' + ph, 3, 9e5)) return send(res, 429, { error: 'Too many codes requested. Wait 15 minutes and try again.' });
+    const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0'), salt = uid(8);
+    OTP[t.id + ':' + ph] = { hash: hash(code, salt), salt, exp: Date.now() + OTP_MIN * 6e4, tries: 0 };
+    try { await sendSms(e164(ph), t.name + ': your sign-in code is ' + code + '. It expires in ' + OTP_MIN + ' minutes. Do not share it.'); }
+    catch (e) { delete OTP[t.id + ':' + ph]; console.error(new Date().toISOString(), 'SMS failed', e.message); return send(res, 502, { error: 'We could not send the text just now. Please try again in a few minutes.' }); }
+    return send(res, 200, { sent: true, minutes: OTP_MIN });
   }
+  if (p === '/api/fans/verify' && M === 'POST') {
+    const b = await readBody(req, 1e4), t = teamBy(clean(b.team, 30)), ph = normPh(b.phone), k = (t && t.id) + ':' + ph, o = OTP[k], code = String(b.code || '').replace(/\D/g, '');
+    if (!t || ph.length < 9) return send(res, 400, { error: 'bad request' });
+    if (!o || o.exp < Date.now()) { delete OTP[k]; return send(res, 400, { error: 'That code has expired. Ask for a new one.' }); }
+    if (++o.tries > 5) { delete OTP[k]; return send(res, 429, { error: 'Too many wrong codes. Ask for a new one.' }); }
+    if (code.length !== 6 || hash(code, o.salt) !== o.hash) return send(res, 400, { error: 'That code is not right. Check the text and try again.' });
+    delete OTP[k];
+    let f = DB.fans.find(x => x.team === t.id && normPh(x.phone) === ph), isNew = false;
+    if (!f) { f = { id: uid(4), team: t.id, phone: '0' + ph, at: new Date().toISOString(), sms: b.sms !== false }; DB.fans.push(f); isNew = true; }
+    f.verified = new Date().toISOString();
+    const tok = uid(16); DB.fanSessions[tok] = { fid: f.id, exp: Date.now() + 90 * DAY }; save();
+    return send(res, 200, { token: tok, isNew, fan: isNew ? null : fanView(f) });
+  }
+  if (p === '/api/fans/lookup' && M === 'POST') {
+    const f = fanOf(req); if (!f) return send(res, 401, { error: 'Sign in again.' });
+    return send(res, 200, { found: true, fan: fanView(f) });
+  }
+  if (p === '/api/fans/logout' && M === 'POST') { const t = String(req.headers['x-fan-token'] || ''); if (DB.fanSessions[t]) { delete DB.fanSessions[t]; save(); } return send(res, 200, { ok: true }); }
   let im;
   if ((im = /^\/api\/invite\/(\w{20,64})$/.exec(p))) {
     const us = DB.users.find(x => x.invite && x.invite.token === im[1]);
