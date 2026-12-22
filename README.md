@@ -49,14 +49,17 @@ AT_USERNAME=your_app_username
 AT_API_KEY=your_api_key
 AT_SENDER_ID=MATHAITHI      # optional: a sender name registered with Africa's Talking
 
-# or Twilio
+# or Twilio (TWILIO_VERIFY_SERVICE_SID uses Twilio Verify, like NikoSoko; otherwise a messaging service or number)
 # SMS_PROVIDER=twilio
 # TWILIO_ACCOUNT_SID=...
 # TWILIO_AUTH_TOKEN=...
+# TWILIO_VERIFY_SERVICE_SID=VA...
 # TWILIO_MESSAGING_SERVICE_SID=...   (or TWILIO_FROM=+1...)
 
 # or, for testing only: codes are printed in `pm2 logs mathaithi-api` instead of texted
 # SMS_PROVIDER=log
 ```
+
+To reuse NikoSoko's Twilio account on the same server, `node tools/use-nikosoko-twilio.js /home/sysadmin/htdocs/nikosoko.com` copies its Twilio settings into `.env` without printing them and checks the account is active.
 
 With no provider set, new numbers can still join, but nobody can sign back in to an existing card until a provider is set.

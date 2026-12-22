@@ -144,6 +144,17 @@ async function sendSms(to, text) {
 }
 if (SMS && !['log', 'africastalking', 'twilio'].includes(SMS)) console.error('SMS_PROVIDER "' + SMS + '" is not known. Use africastalking, twilio or log.');
 if (SMS === 'log') console.log('SMS_PROVIDER=log: sign-in codes are printed here, not texted. Use this for testing only.');
+/* Twilio Verify: with TWILIO_VERIFY_SERVICE_SID set, Twilio makes, texts and checks the code itself (the same service NikoSoko uses,
+   which also avoids Kenyan networks blocking texts from a US number). */
+const VERIFY_SID = SMS === 'twilio' ? (process.env.TWILIO_VERIFY_SERVICE_SID || '') : '';
+async function twilioVerify(pathEnd, params) {
+  const sid = process.env.TWILIO_ACCOUNT_SID || '';
+  const r = await fetch('https://verify.twilio.com/v2/Services/' + encodeURIComponent(VERIFY_SID) + '/' + pathEnd, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(sid + ':' + (process.env.TWILIO_AUTH_TOKEN || '')).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params), signal: AbortSignal.timeout(15000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error('Twilio Verify: ' + (j.code || r.status) + ' ' + (j.message || '')); e.status = r.status; e.code = j.code; throw e; }
+  return j;
+}
+if (SMS === 'twilio') console.log('SMS: Twilio ' + (VERIFY_SID ? 'Verify service' : 'messages from ' + (process.env.TWILIO_MESSAGING_SERVICE_SID ? 'a messaging service' : 'TWILIO_FROM')) + (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN ? '' : ' (TWILIO_ACCOUNT_SID or TWILIO_AUTH_TOKEN is missing)'));
 const OTP = {}; /* key team:phone -> { hash, salt, exp, tries } (memory only; a restart just means asking for a new code) */
 const OTP_MIN = 10;
 function fanOf(req) { const t = String(req.headers['x-fan-token'] || ''); if (!/^\w{20,64}$/.test(t)) return null; const s = DB.fanSessions[t]; if (!s || s.exp < Date.now()) return null; return DB.fans.find(f => f.id === s.fid) || null; }
@@ -209,6 +220,10 @@ async function api(req, res, u) {
     const b = await readBody(req, 1e4), t = teamBy(clean(b.team, 30)), ph = normPh(b.phone); if (!t || ph.length < 9) return send(res, 400, { error: 'Enter a valid Kenyan number.' });
     if (!SMS) return send(res, 200, { sms: false });
     if (limited('otpip:' + clientIp(req), 10, 36e5) || limited('otpph:' + t.id + ':' + ph, 3, 9e5)) return send(res, 429, { error: 'Too many codes requested. Wait 15 minutes and try again.' });
+    if (VERIFY_SID) {
+      try { await twilioVerify('Verifications', { To: e164(ph), Channel: 'sms' }); OTP[t.id + ':' + ph] = { verify: true, exp: Date.now() + OTP_MIN * 6e4, tries: 0 }; return send(res, 200, { sent: true, minutes: OTP_MIN }); }
+      catch (e) { console.error(new Date().toISOString(), 'SMS failed', e.message); return send(res, 502, { error: 'We could not send the text just now. Please try again in a few minutes.' }); }
+    }
     const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0'), salt = uid(8);
     OTP[t.id + ':' + ph] = { hash: hash(code, salt), salt, exp: Date.now() + OTP_MIN * 6e4, tries: 0 };
     try { await sendSms(e164(ph), t.name + ': your sign-in code is ' + code + '. It expires in ' + OTP_MIN + ' minutes. Do not share it.'); }
@@ -220,7 +235,13 @@ async function api(req, res, u) {
     if (!t || ph.length < 9) return send(res, 400, { error: 'bad request' });
     if (!o || o.exp < Date.now()) { delete OTP[k]; return send(res, 400, { error: 'That code has expired. Ask for a new one.' }); }
     if (++o.tries > 5) { delete OTP[k]; return send(res, 429, { error: 'Too many wrong codes. Ask for a new one.' }); }
-    if (code.length !== 6 || hash(code, o.salt) !== o.hash) return send(res, 400, { error: 'That code is not right. Check the text and try again.' });
+    if (code.length < 4 || code.length > 10) return send(res, 400, { error: 'That code is not right. Check the text and try again.' });
+    if (o.verify) {
+      let ok = false;
+      try { const j = await twilioVerify('VerificationCheck', { To: e164(ph), Code: code }); ok = j.status === 'approved'; }
+      catch (e) { if (e.status === 404) { delete OTP[k]; return send(res, 400, { error: 'That code has expired. Ask for a new one.' }); } console.error(new Date().toISOString(), 'Verify check failed', e.message); return send(res, 502, { error: 'We could not check the code just now. Please try again.' }); }
+      if (!ok) return send(res, 400, { error: 'That code is not right. Check the text and try again.' });
+    } else if (code.length !== 6 || hash(code, o.salt) !== o.hash) return send(res, 400, { error: 'That code is not right. Check the text and try again.' });
     delete OTP[k];
     let f = DB.fans.find(x => x.team === t.id && normPh(x.phone) === ph), isNew = false;
     if (!f) { f = { id: uid(4), team: t.id, phone: '0' + ph, at: new Date().toISOString(), sms: b.sms !== false }; DB.fans.push(f); isNew = true; }
