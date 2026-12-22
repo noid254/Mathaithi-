@@ -475,8 +475,8 @@ setInterval(() => { fridayTick().catch(e => console.error('Friday texts error', 
 setTimeout(() => { fridayTick().catch(e => console.error('Friday texts error', e)); }, 15000).unref();
 
 /* ---------- static + server ---------- */
-const PUBLIC_OK = /^\/(index\.html|admin\.html|robots\.txt|img\/[\w.\-]+|uploads\/[\w.\-]+)$/;
-MIME['.txt'] = 'text/plain; charset=utf-8';
+const PUBLIC_OK = /^\/(index\.html|admin\.html|robots\.txt|sw\.js|manifest\.webmanifest|img\/[\w.\-]+|uploads\/[\w.\-]+)$/;
+MIME['.txt'] = 'text/plain; charset=utf-8'; MIME['.webmanifest'] = 'application/manifest+json';
 http.createServer(async (req, res) => {
   let u; try { u = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end('Bad request'); }
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -486,6 +486,7 @@ http.createServer(async (req, res) => {
   try {
     if (u.pathname.startsWith('/api/')) return await api(req, res, u);
     let p = u.pathname; if (p === '/') p = '/index.html'; if (p === '/admin' || p === '/admin/') p = '/admin.html';
+    if (p === '/favicon.ico') p = '/img/favicon-48.png'; if (p === '/apple-touch-icon.png') p = '/img/apple-touch-icon.png';
     if (!PUBLIC_OK.test(p)) { res.writeHead(404); return res.end('Not found'); }
     const f = path.join(ROOT, p); if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': p.startsWith('/uploads') || p.startsWith('/img') ? 'public, max-age=86400' : 'no-cache' });
