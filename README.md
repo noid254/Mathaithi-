@@ -63,3 +63,20 @@ AT_SENDER_ID=MATHAITHI      # optional: a sender name registered with Africa's T
 To reuse NikoSoko's Twilio account on the same server, `node tools/use-nikosoko-twilio.js /home/sysadmin/htdocs/nikosoko.com` copies its Twilio settings into `.env` without printing them and checks the account is active.
 
 With no provider set, new numbers can still join, but nobody can sign back in to an existing card until a provider is set.
+
+## Becoming a fan, Friday texts and ticket points
+
+"Become a fan" (a small card on every page for visitors, and the Fan card page) lets people design a jersey with their name and number, confirm their phone with a code, and keep the jersey as their fan profile.
+
+**Friday texts.** Fans who tick the box themselves (it starts unticked, and they can stop it on their fan card) get one text every Friday evening about the next game, with a ticket link. They are off until you set, in `.env`:
+
+```
+FRIDAY_TEXTS=on
+FRIDAY_FROM=MATHAITHI          # Twilio: a sender name registered for Kenya (or FRIDAY_MESSAGING_SERVICE_SID)
+# FRIDAY_HOUR=18               # Nairobi time, default 18:00
+# FRIDAY_MAX=300               # most texts in one week, default 300
+```
+
+Kenyan networks don't accept Twilio texts from phone numbers, so a registered sender name is needed. The Fans tab in /admin shows how many fans said yes and the exact text that would go out this week.
+
+**Ticket points.** Tickets are paid when the club calls the buyer, so attendance points are given when an admin marks the order **paid** in the Orders tab: 20 points per ticket, once per order.
