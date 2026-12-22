@@ -4,9 +4,9 @@ Club site for mathaithi.tukosoko.com. `server.js` (Node, no dependencies) serves
 
 ## Content
 
-Everything on the public site comes from the admin console at `/admin`: fixtures and results, news, gallery photos and (from the super console) shop items. A fresh install starts empty. There is no squad list yet, so the Players page says it is coming soon.
+Everything on the public site comes from the admin console at `/admin`: fixtures and results, news, gallery photos and (from the super console) shop items. A fresh install starts empty. The **Team** tab in /admin holds the profiles shown on the site's Team page: leadership (Patron, chairperson, officials), coaches and staff, players by squad with shirt numbers, and sponsors with logos. **Club info** holds the WhatsApp group link, club phone, about text and the football academy's ages, days and venue. Sections with nothing in them stay hidden or say "coming soon".
 
-The site takes no payments. Orders, and the Join, Train, Support and Sponsor forms, are saved for the club: orders under **Orders**, the forms under **Requests**. The club calls each person back.
+The site takes no payments. Orders, and the Join, Train, Support and Sponsor forms, are saved for the club: orders under **Orders**, the forms (including academy sign-ups) under **Requests**. The club calls each person back.
 
 ## Sample content from the demo build
 
