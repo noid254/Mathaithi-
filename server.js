@@ -1,6 +1,6 @@
 'use strict';
 /* Club-in-a-box API + static server. No dependencies. Data lives in data/db.json, photos in uploads/.
-   Test-grade security only: change the seeded passwords before real use. */
+   Sample accounts left from the demo build are switched off at start-up (see lockSampleAccounts). */
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const PORT = +process.env.PORT || 3010, ROOT = __dirname, DATA = path.join(ROOT, 'data'), UP = path.join(ROOT, 'uploads'), DBF = path.join(DATA, 'db.json');
 [DATA, UP].forEach(d => { if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true }); });
@@ -18,53 +18,14 @@ const pubUser = (us) => ({ name: us.name, role: us.role, team: us.team, username
 /* The Patron runs the Mathaithi site: full team admin, plus adding and removing up to MAX_ADMINS admins. */
 const PATRON = { team: process.env.PATRON_TEAM || 'mathaithi', phone: process.env.PATRON_PHONE || '0720706440' };
 
+/* A fresh install starts empty: just the club, the shop settings and (from ensurePatron) the Patron account.
+   Admins add fixtures, results, news, photos and products from /admin. */
 function seed() {
-  const now = Date.now(), sat = (k) => { const d = new Date(now + k * DAY); d.setHours(15, 0, 0, 0); return d.toISOString(); };
-  const db = {
+  return {
     settings: { jerseyPrice: 1650, share: { shirt: 35, merch: 35, ticket: 90 }, fanDiscount: 10 },
-    teams: [
-      { id: 'mathaithi', name: 'Mathaithi United', short: 'MU', est: 2000, motto: 'Pride of the Community', primary: '#f6c400', crest: 'img/crest.png', host: 'mathaithi.tukosoko.com', active: true },
-      { id: 'riverside', name: 'Riverside Rovers', short: 'RR', est: 2011, motto: 'Sample club', primary: '#1fa463', crest: null, host: 'riverside.tukosoko.com', active: true },
-      { id: 'highland', name: 'Highland Stars', short: 'HS', est: 2008, motto: 'Sample club', primary: '#e3262f', crest: null, host: 'highland.tukosoko.com', active: true }
-    ],
-    users: [
-      mkUser('super', 'super123', 'super', null, 'Super Admin'),
-      mkUser('coach', 'coach123', 'admin', 'mathaithi', 'Coach (Mathaithi)'),
-      mkUser('rovers', 'rovers123', 'admin', 'riverside', 'Rovers admin'),
-      mkUser('stars', 'stars123', 'admin', 'highland', 'Stars admin')
-    ],
-    products: [
-      { id: 'm1', title: 'Supporter scarf', price: 900, art: 'scarf', active: true }, { id: 'm2', title: 'Club cap', price: 1200, art: 'cap', active: true },
-      { id: 'm3', title: 'Training top', price: 2200, art: 'shirt', active: true }, { id: 'm4', title: 'Water bottle', price: 700, art: 'bottle', active: true },
-      { id: 'm5', title: 'Match ball', price: 1800, art: 'ball', active: true }, { id: 'm6', title: 'Kit bag', price: 2000, art: 'bag', active: true }
-    ],
-    matches: [
-      { id: uid(3), team: 'mathaithi', status: 'result', squad: 'Team A', opp: 'Ridge Rangers', date: sat(-9), home: true, comp: 'League', price: 100, sf: 2, sa: 1, scorers: 'B. Mwangi 23, K. Otieno 78', motm: 'Brian Mwangi', motmWhy: 'Two-goal involvement and non-stop pressing', report: 'Sample report. A bright first half ended with Brian Mwangi opening the scoring. Ridge pulled one back before Kevin Otieno restored the lead late on.', att: 240, photos: ['img/celebration.jpg'] },
-      { id: uid(3), team: 'mathaithi', status: 'result', squad: 'Under 17', opp: 'Lakeview FC', date: sat(-2), home: false, comp: 'League', price: 50, sf: 3, sa: 3, scorers: 'I. Gitau 10, 55, 80', motm: 'Ian Gitau', motmWhy: 'Hat-trick from the front', report: 'Sample report. A thriller on the road, with Ian Gitau scoring a hat-trick in a 3-3 draw.', att: 120, photos: ['img/kick.jpg'] },
-      { id: uid(3), team: 'mathaithi', status: 'fixture', squad: 'Team A', opp: 'Kamukunji Kings', date: sat(5), home: true, comp: 'League', price: 100 },
-      { id: uid(3), team: 'mathaithi', status: 'fixture', squad: 'Under 13', opp: 'Savannah United', date: sat(12), home: false, comp: 'League', price: 50 },
-      { id: uid(3), team: 'mathaithi', status: 'fixture', squad: 'Team B', opp: 'Unity Youth', date: sat(19), home: true, comp: 'Friendly', price: 100 },
-      { id: uid(3), team: 'riverside', status: 'fixture', squad: 'First team', opp: 'Highland Stars', date: sat(6), home: true, comp: 'League', price: 100 }
-    ],
-    posts: [
-      { id: uid(3), team: 'mathaithi', cat: 'Match', title: 'Late winner keeps Team A top of the table', body: 'Sample story. Lorem ipsum dolor sit amet, consectetur adipiscing elit.\n\nThe coach praised the bench for the energy it brought.', img: 'img/celebration.jpg', at: new Date(now - 2 * DAY).toISOString() },
-      { id: uid(3), team: 'mathaithi', cat: 'Academy', title: 'Under 13s start the season with a clean sheet', body: 'Sample story. A disciplined shape and brave goalkeeping gave the youngsters their first win.', img: 'img/tactics.jpg', at: new Date(now - 4 * DAY).toISOString() },
-      { id: uid(3), team: 'mathaithi', cat: 'Community', title: 'Boots for the Under 10s: halfway there', body: 'Sample story. Supporters have funded nine pairs of boots this month. Give from the Support tab.', img: 'img/bench.jpg', at: new Date(now - 7 * DAY).toISOString() }
-    ],
-    gallery: [
-      { id: uid(3), team: 'mathaithi', url: 'img/celebration.jpg', caption: 'Cup run' }, { id: uid(3), team: 'mathaithi', url: 'img/flag.jpg', caption: 'Away day' },
-      { id: uid(3), team: 'mathaithi', url: 'img/hoops.jpg', caption: 'New kit' }, { id: uid(3), team: 'mathaithi', url: 'img/bus.jpg', caption: 'The bus' }
-    ],
-    orders: [], payouts: [], fans: [], sessions: {}
+    teams: [{ id: 'mathaithi', name: 'Mathaithi United', short: 'MU', est: 2000, motto: 'Pride of the Community', primary: '#f6c400', crest: 'img/crest.png', host: 'mathaithi.tukosoko.com', active: true }],
+    users: [], products: [], matches: [], posts: [], gallery: [], orders: [], payouts: [], fans: [], requests: [], sessions: {}
   };
-  // a few sample orders so the dashboards are not empty
-  const mk = (team, items, who, daysAgo) => addOrder(db, team, items, who, '0712000' + Math.floor(100 + Math.random() * 899), true, new Date(now - daysAgo * DAY).toISOString(), 'processed');
-  mk('mathaithi', [{ kind: 'shirt', title: 'Home shirt', detail: 'AMANI 7' }, { kind: 'ticket', title: 'Match ticket', price: 100 }], 'Amani W.', 6);
-  mk('mathaithi', [{ kind: 'shirt', title: 'Home shirt', detail: 'FAITH 10' }, { kind: 'merch', ref: 'm1' }], 'Faith N.', 4);
-  mk('mathaithi', [{ kind: 'merch', ref: 'm2' }], 'Kamau J.', 3);
-  mk('riverside', [{ kind: 'shirt', title: 'Home shirt', detail: 'OTIS 9' }], 'Otis R.', 5);
-  mk('highland', [{ kind: 'shirt', title: 'Away shirt', detail: 'LENA 4' }, { kind: 'merch', ref: 'm4' }], 'Lena H.', 2);
-  return db;
 }
 function addOrder(db, team, items, name, phone, fan, at, status) {
   const S = db.settings, lines = items.slice(0, 20).map(it => {
@@ -82,7 +43,14 @@ function addOrder(db, team, items, name, phone, fan, at, status) {
   db.orders.push(o); return o;
 }
 let DB;
-function load() { try { DB = JSON.parse(fs.readFileSync(DBF, 'utf8')); } catch (e) { DB = seed(); save(); } }
+function load() {
+  let raw = null; try { raw = fs.readFileSync(DBF, 'utf8'); } catch (e) { /* no data yet */ }
+  if (raw == null) { DB = seed(); save(); return; }
+  /* Never replace real data with an empty start because the file could not be read: stop and say why. */
+  try { DB = JSON.parse(raw); } catch (e) { console.error('data/db.json is not valid JSON, so the server will not start. Restore it from a backup. ' + e.message); process.exit(1); }
+  ['users', 'products', 'matches', 'posts', 'gallery', 'orders', 'payouts', 'fans', 'requests'].forEach(k => { if (!Array.isArray(DB[k])) DB[k] = []; });
+  DB.sessions = DB.sessions || {}; const now = Date.now(); Object.keys(DB.sessions).forEach(k => { if (!DB.sessions[k] || DB.sessions[k].exp < now) delete DB.sessions[k]; });
+}
 function save() { const t = DBF + '.tmp'; fs.writeFileSync(t, JSON.stringify(DB)); fs.renameSync(t, DBF); }
 load();
 function ensurePatron() {
@@ -94,6 +62,23 @@ function ensurePatron() {
   save(); console.log('Patron account ready: ' + un);
 }
 ensurePatron();
+/* The demo build seeded these logins with published passwords. Any account still on its sample password is locked,
+   so nobody can sign in with it. SUPER_PASSWORD (8+ characters) sets a new password for "super" and unlocks it. */
+const SAMPLE_PW = { super: 'super123', coach: 'coach123', rovers: 'rovers123', stars: 'stars123' };
+function lockSampleAccounts() {
+  let changed = false;
+  const sp = process.env.SUPER_PASSWORD, su = DB.users.find(u => u.username === 'super');
+  if (su && sp && (su.locked || hash(SAMPLE_PW.super, su.salt) === su.hash)) {
+    if (sp.length < 8 || sp === SAMPLE_PW.super) console.error('SUPER_PASSWORD must be 8+ characters and not the sample password. "super" was not changed.');
+    else { su.salt = uid(8); su.hash = hash(sp, su.salt); delete su.locked; changed = true; console.log('Password for "super" set from SUPER_PASSWORD.'); }
+  }
+  DB.users.forEach(u => {
+    const pw = SAMPLE_PW[u.username];
+    if (pw && !u.locked && hash(pw, u.salt) === u.hash) { u.locked = true; changed = true; console.log('Locked sample account "' + u.username + '" (still on its sample password).'); }
+  });
+  if (changed) { Object.keys(DB.sessions).forEach(k => { const us = DB.users.find(u => u.id === DB.sessions[k].uid); if (!us || us.locked) delete DB.sessions[k]; }); save(); }
+}
+lockSampleAccounts();
 
 /* ---------- helpers ---------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -103,13 +88,18 @@ const clean = (s, n) => String(s == null ? '' : s).replace(/[\u0000-\u0008\u000b
 const num = (v, d) => { v = +v; return isFinite(v) ? v : (d || 0); };
 const teamBy = (id) => DB.teams.find(t => t.id === id);
 const hostTeam = (req, q) => { if (q.team) { const t = teamBy(q.team); if (t && t.active) return t; } const h = String(req.headers.host || '').split(':')[0].toLowerCase(); return DB.teams.find(t => t.active && t.host === h) || teamBy('mathaithi'); };
-function userOf(req) { const m = /^Bearer (\w+)$/.exec(req.headers.authorization || ''); if (!m) return null; const s = DB.sessions[m[1]]; if (!s || s.exp < Date.now()) return null; return DB.users.find(u => u.id === s.uid) || null; }
-const fails = {};
+function userOf(req) { const m = /^Bearer (\w+)$/.exec(req.headers.authorization || ''); if (!m) return null; const s = DB.sessions[m[1]]; if (!s || s.exp < Date.now()) return null; const us = DB.users.find(u => u.id === s.uid); return us && !us.locked ? us : null; }
+/* The app sits behind a proxy on 127.0.0.1, so the visitor's address comes from X-Forwarded-For. */
+const clientIp = (req) => { const ip = req.socket.remoteAddress || ''; if (/^(127\.|::1$|::ffff:127\.)/.test(ip)) { const f = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(); if (f) return f; } return ip; };
+const fails = {}, hits = {};
+/* Simple per-address limit for public forms: max n requests per window. */
+function limited(key, n, ms) { const now = Date.now(), h = hits[key] = (hits[key] || []).filter(t => now - t < ms); if (h.length >= n) return true; h.push(now); return false; }
+setInterval(() => { const now = Date.now(); Object.keys(hits).forEach(k => { if (!hits[k].some(t => now - t < 36e5)) delete hits[k]; }); Object.keys(fails).forEach(k => { if (now - fails[k].t > 36e5) delete fails[k]; }); }, 6e5).unref();
 function summary(team) {
   const os = DB.orders.filter(o => o.team === team && o.status !== 'cancelled'), by = {};
   os.forEach(o => o.items.forEach(i => { by[i.kind] = by[i.kind] || { n: 0, amt: 0, club: 0 }; by[i.kind].n++; by[i.kind].amt += i.net; by[i.kind].club += i.share; }));
   const expected = os.reduce((a, o) => a + o.club, 0), paid = DB.payouts.filter(p => p.team === team).reduce((a, p) => a + p.amount, 0);
-  return { orders: os.length, sales: os.reduce((a, o) => a + o.total, 0), expected, paid, balance: expected - paid, by, fans: DB.fans.filter(f => f.team === team).length, matches: DB.matches.filter(m => m.team === team).length, posts: DB.posts.filter(p => p.team === team).length };
+  return { requests: (DB.requests || []).filter(r => r.team === team && r.status === 'new').length, orders: os.length, sales: os.reduce((a, o) => a + o.total, 0), expected, paid, balance: expected - paid, by, fans: DB.fans.filter(f => f.team === team).length, matches: DB.matches.filter(m => m.team === team).length, posts: DB.posts.filter(p => p.team === team).length };
 }
 function saveImage(dataUrl) {
   const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || ''); if (!m) throw new Error('bad image');
@@ -121,10 +111,13 @@ function saveImage(dataUrl) {
 async function api(req, res, u) {
   const p = u.pathname, q = Object.fromEntries(u.searchParams), M = req.method;
   if (p === '/api/login' && M === 'POST') {
-    const ip = req.socket.remoteAddress, f = fails[ip] || { n: 0, t: 0 }; if (f.n >= 8 && Date.now() - f.t < 6e4) return send(res, 429, { error: 'Too many tries. Wait a minute.' });
-    const b = await readBody(req, 1e4), un = clean(b.username, 40).trim().toLowerCase(), us = DB.users.find(x => x.username === (phoneUser(un) || un));
-    if (!us || hash(b.password, us.salt) !== us.hash) { fails[ip] = { n: f.n + 1, t: Date.now() }; return send(res, 401, { error: 'Wrong username or password' }); }
-    delete fails[ip]; const tok = uid(16); DB.sessions[tok] = { uid: us.id, exp: Date.now() + 7 * DAY }; save();
+    const b = await readBody(req, 1e4), un = clean(b.username, 40).trim().toLowerCase(), key = phoneUser(un) || un;
+    const ip = clientIp(req), fi = fails['ip:' + ip] || { n: 0, t: 0 }, fu = fails['u:' + key] || { n: 0, t: 0 }, now = Date.now();
+    if ((fi.n >= 8 && now - fi.t < 6e4) || (fu.n >= 8 && now - fu.t < 3e5)) return send(res, 429, { error: 'Too many tries. Wait a few minutes.' });
+    const us = DB.users.find(x => x.username === key);
+    if (!us || hash(b.password, us.salt) !== us.hash) { fails['ip:' + ip] = { n: fi.n + 1, t: now }; fails['u:' + key] = { n: fu.n + 1, t: now }; return send(res, 401, { error: 'Wrong username or password' }); }
+    if (us.locked) return send(res, 403, { error: 'This account is switched off. Ask the Patron or the site owner for help.' });
+    delete fails['ip:' + ip]; delete fails['u:' + key]; const tok = uid(16); DB.sessions[tok] = { uid: us.id, exp: Date.now() + 7 * DAY }; save();
     return send(res, 200, { token: tok, user: pubUser(us) });
   }
   if (p === '/api/public' && M === 'GET') {
@@ -135,9 +128,21 @@ async function api(req, res, u) {
       posts: DB.posts.filter(x => x.team === t.id).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 30), gallery: DB.gallery.filter(g => g.team === t.id).slice(-24).reverse() });
   }
   if (p === '/api/orders' && M === 'POST') {
+    if (limited('order:' + clientIp(req), 20, 36e5)) return send(res, 429, { error: 'Too many orders from this connection. Try again later.' });
     const b = await readBody(req, 5e5), t = teamBy(clean(b.team, 30)); if (!t || !t.active) return send(res, 400, { error: 'unknown team' });
     const o = addOrder(DB, t.id, Array.isArray(b.items) ? b.items : [], clean(b.name, 60), clean(b.phone, 20), !!b.fan); if (!o) return send(res, 400, { error: 'empty order' });
     save(); return send(res, 200, { id: o.id, total: o.total });
+  }
+  /* Join, training, sponsor and support forms on the site. Saved for the club's admins under Requests. */
+  if (p === '/api/requests' && M === 'POST') {
+    if (limited('req:' + clientIp(req), 10, 36e5)) return send(res, 429, { error: 'Too many requests from this connection. Try again later.' });
+    const b = await readBody(req, 2e4), t = teamBy(clean(b.team, 30)); if (!t || !t.active) return send(res, 400, { error: 'unknown team' });
+    const kind = ['join', 'session', 'sponsor', 'support'].includes(b.kind) ? b.kind : null, name = clean(b.name, 60).trim(), phone = clean(b.phone, 20).trim();
+    if (!kind || !name || normPh(phone).length < 9) return send(res, 400, { error: 'Please add your name and a valid phone number.' });
+    const details = {}; if (b.details && typeof b.details === 'object') Object.keys(b.details).slice(0, 8).forEach(k => { details[clean(k, 30)] = clean(b.details[k], 300); });
+    if (DB.requests.length >= 5000) DB.requests.shift();
+    const r = { id: 'REQ-' + uid(3).toUpperCase(), team: t.id, kind, name, phone, details, status: 'new', at: new Date().toISOString() };
+    DB.requests.push(r); save(); return send(res, 200, { id: r.id });
   }
   if (p === '/api/fans' && M === 'POST') {
     const b = await readBody(req, 2e4), t = teamBy(clean(b.team, 30)); if (!t) return send(res, 400, { error: 'unknown team' });
@@ -234,7 +239,7 @@ async function api(req, res, u) {
     const admins = () => DB.users.filter(x => x.team === team && x.role === 'admin');
     const host = String(req.headers.host || '').split(':')[0].toLowerCase(), t = teamBy(team);
     const origin = (/^(localhost|127\.)/.test(host) ? 'http://' : 'https://') + (req.headers.host || t.host);
-    const view = (x) => ({ id: x.id, name: x.name, username: x.username, status: x.invite || x.mustChange ? 'invited' : 'active', link: x.invite && x.invite.exp > Date.now() ? origin + '/admin?invite=' + x.invite.token : null, joined: x.joined || null });
+    const view = (x) => ({ id: x.id, name: x.name, username: x.username, status: x.locked ? 'locked' : x.invite || x.mustChange ? 'invited' : 'active', link: x.invite && x.invite.exp > Date.now() ? origin + '/admin?invite=' + x.invite.token : null, joined: x.joined || null });
     const invite = (x) => { x.invite = { token: uid(16), exp: Date.now() + INVITE_DAYS * DAY }; };
     if (p === '/api/patron/admins' && M === 'GET') return send(res, 200, { max: MAX_ADMINS, defaultPassword: DEFAULT_PW, admins: admins().map(view) });
     if (p === '/api/patron/admins' && M === 'POST') {
@@ -251,12 +256,15 @@ async function api(req, res, u) {
       const x = admins().find(a => a.id === am[1]); if (!x) return send(res, 404, { error: 'Admin not found' });
       if (M === 'DELETE' && !am[2]) { DB.users.splice(DB.users.indexOf(x), 1); Object.keys(DB.sessions).forEach(k => { if (DB.sessions[k].uid === x.id) delete DB.sessions[k]; }); save(); return send(res, 200, { ok: true }); }
       if (M === 'POST' && am[2] === 'link') { invite(x); save(); return send(res, 200, view(x)); }
-      if (M === 'POST' && am[2] === 'reset') { x.salt = uid(8); x.hash = hash(DEFAULT_PW, x.salt); x.mustChange = true; invite(x); Object.keys(DB.sessions).forEach(k => { if (DB.sessions[k].uid === x.id) delete DB.sessions[k]; }); save(); return send(res, 200, view(x)); }
+      if (M === 'POST' && am[2] === 'reset') { x.salt = uid(8); x.hash = hash(DEFAULT_PW, x.salt); x.mustChange = true; delete x.locked; invite(x); Object.keys(DB.sessions).forEach(k => { if (DB.sessions[k].uid === x.id) delete DB.sessions[k]; }); save(); return send(res, 200, view(x)); }
     }
     return send(res, 404, { error: 'not found' });
   }
   if (p === '/api/admin/summary') return send(res, 200, Object.assign(summary(team), { settings: { share: DB.settings.share, jerseyPrice: DB.settings.jerseyPrice }, payouts: DB.payouts.filter(x => x.team === team).reverse(), team: teamBy(team) }));
   if (p === '/api/admin/orders') return send(res, 200, mine(DB.orders).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 200));
+  if (p === '/api/admin/requests' && M === 'GET') return send(res, 200, mine(DB.requests).slice().reverse().slice(0, 300));
+  let rq;
+  if ((rq = /^\/api\/admin\/requests\/([\w-]+)$/.exec(p)) && M === 'PUT') { const r = DB.requests.find(x => x.id === rq[1] && x.team === team); if (!r) return send(res, 404, { error: 'not found' }); const b = await readBody(req, 1e4); if (['new', 'contacted', 'done'].includes(b.status)) r.status = b.status; save(); return send(res, 200, r); }
   if (p === '/api/admin/fans') return send(res, 200, mine(DB.fans).slice().reverse().slice(0, 200).map(f => ({ id: f.id, name: f.name || 'Fan', phone: f.phone, sms: f.sms, at: f.at, points: f.blob ? f.blob.points : 0, owns: !!(f.blob && f.blob.owns) })));
   const coll = { matches: DB.matches, posts: DB.posts, gallery: DB.gallery };
   let m = /^\/api\/admin\/(matches|posts|gallery)(?:\/(\w+))?(?:\/(rematch))?$/.exec(p);
@@ -283,9 +291,14 @@ function fill(kind, it, b) {
 }
 
 /* ---------- static + server ---------- */
-const PUBLIC_OK = /^\/(index\.html|admin\.html|img\/[\w.\-]+|uploads\/[\w.\-]+)$/;
+const PUBLIC_OK = /^\/(index\.html|admin\.html|robots\.txt|img\/[\w.\-]+|uploads\/[\w.\-]+)$/;
+MIME['.txt'] = 'text/plain; charset=utf-8';
 http.createServer(async (req, res) => {
-  const u = new URL(req.url, 'http://x');
+  let u; try { u = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end('Bad request'); }
+  res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN'); res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.headers['x-forwarded-proto'] === 'https') res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+  if (u.pathname.startsWith('/admin') || u.pathname.startsWith('/api/')) res.setHeader('X-Robots-Tag', 'noindex');
   try {
     if (u.pathname.startsWith('/api/')) return await api(req, res, u);
     let p = u.pathname; if (p === '/') p = '/index.html'; if (p === '/admin' || p === '/admin/') p = '/admin.html';
@@ -293,5 +306,11 @@ http.createServer(async (req, res) => {
     const f = path.join(ROOT, p); if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': p.startsWith('/uploads') || p.startsWith('/img') ? 'public, max-age=86400' : 'no-cache' });
     fs.createReadStream(f).pipe(res);
-  } catch (e) { if (!res.headersSent) send(res, 400, { error: e.message }); }
+  } catch (e) {
+    const known = ['too large', 'bad json', 'bad image', 'image too large'].includes(e.message);
+    if (!known) console.error(new Date().toISOString(), req.method, u.pathname, e && e.stack || e);
+    if (!res.headersSent) send(res, known ? 400 : 500, { error: known ? e.message : 'Something went wrong. Please try again.' });
+  }
 }).listen(PORT, '127.0.0.1', () => console.log('Club API on http://127.0.0.1:' + PORT));
+process.on('uncaughtException', e => console.error(new Date().toISOString(), 'Uncaught error', e && e.stack || e));
+process.on('unhandledRejection', e => console.error(new Date().toISOString(), 'Unhandled promise', e && e.stack || e));
