@@ -35,3 +35,28 @@ The Patron runs the Mathaithi site. On start-up the server makes the Patron acco
 - Reset password puts it back to `admin` and makes a new link. Remove deletes the admin and signs them out.
 
 Phone user names work in any format (0720..., +254720..., 720...).
+
+## Fan sign-in by text
+
+Fans join with their phone number. To open an existing fan card on a new phone, the site texts a 6-digit code (valid 10 minutes, 5 tries, 3 codes per number per 15 minutes). Without the code the server never shows or changes someone's card.
+
+Set the SMS provider in a `.env` file next to `server.js` (it is kept out of git), then `pm2 restart mathaithi-api`:
+
+```
+# Africa's Talking (works well in Kenya)
+SMS_PROVIDER=africastalking
+AT_USERNAME=your_app_username
+AT_API_KEY=your_api_key
+AT_SENDER_ID=MATHAITHI      # optional: a sender name registered with Africa's Talking
+
+# or Twilio
+# SMS_PROVIDER=twilio
+# TWILIO_ACCOUNT_SID=...
+# TWILIO_AUTH_TOKEN=...
+# TWILIO_MESSAGING_SERVICE_SID=...   (or TWILIO_FROM=+1...)
+
+# or, for testing only: codes are printed in `pm2 logs mathaithi-api` instead of texted
+# SMS_PROVIDER=log
+```
+
+With no provider set, new numbers can still join, but nobody can sign back in to an existing card until a provider is set.
