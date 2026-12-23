@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by android/teams.py from teams/teams.json. Do not edit by hand. -->
+<resources>
+    <string-array name="team_ids" translatable="false"><item>mathaithi</item></string-array>
+    <string-array name="team_names" translatable="false"><item>Mathaithi United</item></string-array>
+    <string-array name="team_sites" translatable="false"><item>https://mathaithi.tukosoko.com</item></string-array>
+    <array name="team_crests"><item>@drawable/crest_mathaithi</item></array>
+    <string name="team_name_mathaithi" translatable="false">Mathaithi United</string>
+    <string name="asset_statements" translatable="false">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://mathaithi.tukosoko.com\"}}]</string>
+</resources>

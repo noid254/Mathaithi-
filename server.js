@@ -158,7 +158,7 @@ if (SMS === 'twilio') console.log('SMS: Twilio ' + (VERIFY_SID ? 'Verify service
 /* Continue with Google: the club's own OAuth client ID from Google Cloud (GOOGLE_CLIENT_ID in .env). The ID is public; there is no secret.
    The browser gets a signed ID token from Google, and we ask Google to confirm it is real, unexpired and meant for this client ID. */
 const GOOGLE_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
-const ANDROID_PACKAGE = 'com.tukosoko.mathaithi';
+const ANDROID_PACKAGE = 'com.tukosoko.myclub'; /* MyClub, the fans' Android app; every team site served here lists it */
 if (GOOGLE_ID) console.log('Google sign-in: on');
 async function googleCheck(cred) {
   const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 8000);
@@ -531,7 +531,7 @@ http.createServer(async (req, res) => {
     if (u.pathname.startsWith('/api/')) return await api(req, res, u);
     let p = u.pathname; if (p === '/') p = '/index.html'; if (p === '/admin' || p === '/admin/') p = '/admin.html';
     if (p === '/privacy' || p === '/privacy/' || p === '/delete-account') p = '/privacy.html';
-    /* Android app link file: lets the Play Store app open the site full screen. Fingerprints come from ANDROID_SHA256 in .env
+    /* Android app link file: lets the MyClub app open this team site full screen. Fingerprints come from ANDROID_SHA256 in .env
        (the upload key and, once Google Play shows it, the Play app signing key), comma separated. */
     if (p === '/.well-known/assetlinks.json') {
       const fps = String(process.env.ANDROID_SHA256 || '').split(',').map(x => x.trim().toUpperCase()).filter(x => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));

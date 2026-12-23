@@ -1,15 +1,15 @@
 plugins { id 'com.android.application' }
 
-/* Mathaithi United for Android: a Trusted Web Activity that opens https://mathaithi.tukosoko.com full screen.
-   The site itself is the app, so updates to the site reach the app with no new upload.
+/* MyClub for Android: fans pick their team, and the app opens that team's site full screen (a Trusted Web Activity).
+   Teams come from teams/teams.json (run teams.py). Site changes reach the app with no new upload.
    Google Play needs a higher versionCode for every upload; the GitHub build sets it from its run number. */
 def code = (project.findProperty('versionCode') ?: '1') as int
 android {
-    namespace 'com.tukosoko.mathaithi'
+    namespace 'com.tukosoko.myclub'
     compileSdk 36
     defaultConfig {
-        applicationId 'com.tukosoko.mathaithi'
-        minSdk 21
+        applicationId 'com.tukosoko.myclub'
+        minSdk 23
         targetSdk 36
         versionCode code
         versionName "1.0.${code}"

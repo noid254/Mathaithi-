@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Signs the Mathaithi United Android app for Google Play, on the club's own server.
+# Signs MyClub, the fans' Android app, for Google Play, on the club's own server.
 #
 #   bash tools/android-sign.sh                 sign the newest build and give a download link
 #   bash tools/android-sign.sh add-play-key    add Google Play's app signing fingerprint to the site's link file
 #
-# The first run makes the club's upload key in ~/mathaithi-android-key (outside the website folder).
+# The first run makes the club's upload key in ~/myclub-android-key (outside the website folder).
 # Keep a copy of that folder somewhere safe. Google Play keeps the real app signing key; if the upload key
 # is ever lost, Google Play can reset it from the Play Console (App integrity), so the app is never stuck.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SITE=$(pwd)
-KEYDIR="$HOME/mathaithi-android-key"
+KEYDIR="$HOME/myclub-android-key"
 KS="$KEYDIR/upload.jks"
 PWF="$KEYDIR/password.txt"
 REL="https://github.com/noid254/Mathaithi-/releases/download/android-build"
@@ -46,19 +46,19 @@ mkdir -p "$KEYDIR"; chmod 700 "$KEYDIR"
 if [ ! -f "$KS" ]; then
   PW=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
   keytool -genkeypair -keystore "$KS" -storetype PKCS12 -alias upload -keyalg RSA -keysize 4096 -validity 10000 \
-    -storepass "$PW" -keypass "$PW" -dname "CN=Mathaithi United, O=Mathaithi United FC, C=KE" >/dev/null 2>&1
+    -storepass "$PW" -keypass "$PW" -dname "CN=MyClub, O=MyClub, C=KE" >/dev/null 2>&1
   printf '%s\n' "$PW" > "$PWF"; chmod 600 "$KS" "$PWF"
   echo "Made the club's upload key in $KEYDIR (upload.jks and password.txt). Keep a copy of this folder somewhere safe."
 fi
 PW=$(head -n 1 "$PWF")
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-curl -fsSL -o "$TMP/app.aab" "$REL/mathaithi-united-unsigned.aab"
+curl -fsSL -o "$TMP/app.aab" "$REL/myclub-unsigned.aab"
 VC=$(curl -fsSL "$REL/version-code.txt" 2>/dev/null | tr -dc '0-9'); VC=${VC:-0}
 
 mkdir -p uploads
-rm -f uploads/mathaithi-united-*.aab
-NAME="mathaithi-united-v$VC-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | head -c 16).aab"
+rm -f uploads/myclub-*.aab
+NAME="myclub-v$VC-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | head -c 16).aab"
 jarsigner -keystore "$KS" -storepass "$PW" -sigalg SHA256withRSA -digestalg SHA-256 -signedjar "uploads/$NAME" "$TMP/app.aab" upload >/dev/null
 jarsigner -verify "uploads/$NAME" >/dev/null && echo "Signed: version $VC"
 
