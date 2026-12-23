@@ -1,0 +1,27 @@
+plugins { id 'com.android.application' }
+
+/* Mathaithi United for Android: a Trusted Web Activity that opens https://mathaithi.tukosoko.com full screen.
+   The site itself is the app, so updates to the site reach the app with no new upload.
+   Raise versionCode by 1 (and versionName) for every new upload to Google Play. */
+android {
+    namespace 'com.tukosoko.mathaithi'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.tukosoko.mathaithi'
+        minSdk 21
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+    }
+    buildTypes {
+        release { minifyEnabled false }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}
