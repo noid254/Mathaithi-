@@ -81,6 +81,28 @@ Kenyan networks don't accept Twilio texts from phone numbers, so a registered se
 
 **Ticket points.** Tickets are paid when the club calls the buyer, so attendance points are given when an admin marks the order **paid** in the Orders tab: 20 points per ticket, once per order.
 
+## Continue with Google
+
+Fans can also sign in or join with their Google account. The button shows in the Log in sheet and in the Become a fan window, under the phone number box, once the server has a Google client ID. Without one, the site works as before with phone codes only.
+
+The club makes its own client ID (it is free):
+
+1. Open https://console.cloud.google.com, create a project called Mathaithi United.
+2. Open Google Auth Platform and press Get started. App name: Mathaithi United. Pick a support email. Audience: External. Add a contact email, agree, and create.
+3. Under Audience, press Publish app, so any Google account can sign in (with only the name and email, Google does not need to review it).
+4. Under Clients, create a client. Type: Web application. Authorised JavaScript origins: `https://mathaithi.tukosoko.com`. Leave Authorised redirect URIs empty; the button works in a pop-up and does not use one.
+5. Copy the Client ID (it ends in `.apps.googleusercontent.com`). There is no secret to copy.
+
+Then on the server, this line asks for the ID, saves it in `.env` as `GOOGLE_CLIENT_ID` and restarts the site:
+
+```
+cd /var/www/mathaithi && read -p "Paste the Google client ID: " G && sed -i '/^GOOGLE_CLIENT_ID=/d' .env && echo "GOOGLE_CLIENT_ID=$G" >> .env && pm2 restart mathaithi-api && pm2 logs mathaithi-api --lines 8 --nostream
+```
+
+The log shows `Google sign-in: on`. The server checks every Google sign-in with Google (oauth2.googleapis.com) before it opens a card, and only for this client ID.
+
+A fan who joins with Google has no phone number yet, so their card shows Add my number: confirming a number by text code adds it to the same card and lets them turn on Friday texts and collect ticket points (tickets are matched by phone number). If that number already had a card, the Google sign-in moves onto that card. A fan who is signed in with their phone and then uses Google gets Google added to the same card. The admin Fans list shows the email and "Google" for these fans.
+
 ## Install as an app
 
 The site is a Progressive Web App called **Mathaithi United**. `manifest.webmanifest` and the icons in `img/` (made from `img/crest.png`) let phones add it to the home screen; `sw.js` keeps it opening on a weak connection with the last news and fixtures. Visitors see a small "Get the app" card about a second after their first page loads. Install opens the phone's own install prompt where the browser offers one (Chrome and Edge on Android), and otherwise shows the steps (iPhone: Share, then Add to Home Screen). Closing it hides it for a day, and the jersey card waits until it is gone, and the menu has "Get the app". After changing `sw.js`, bump its `VERSION` so phones pick up the new files.

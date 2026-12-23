@@ -155,12 +155,28 @@ async function twilioVerify(pathEnd, params) {
   return j;
 }
 if (SMS === 'twilio') console.log('SMS: Twilio ' + (VERIFY_SID ? 'Verify service' : 'messages from ' + (process.env.TWILIO_MESSAGING_SERVICE_SID ? 'a messaging service' : 'TWILIO_FROM')) + (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN ? '' : ' (TWILIO_ACCOUNT_SID or TWILIO_AUTH_TOKEN is missing)'));
+/* Continue with Google: the club's own OAuth client ID from Google Cloud (GOOGLE_CLIENT_ID in .env). The ID is public; there is no secret.
+   The browser gets a signed ID token from Google, and we ask Google to confirm it is real, unexpired and meant for this client ID. */
+const GOOGLE_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+if (GOOGLE_ID) console.log('Google sign-in: on');
+async function googleCheck(cred) {
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 8000);
+  try {
+    const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(cred), { signal: ac.signal });
+    if (r.status === 400) return null; if (!r.ok) throw new Error('Google answered ' + r.status);
+    const j = await r.json();
+    if (j.aud !== GOOGLE_ID || !['accounts.google.com', 'https://accounts.google.com'].includes(j.iss) || !(+j.exp * 1000 > Date.now()) || !j.sub) return null;
+    if (j.email && String(j.email_verified) !== 'true') return null;
+    return { sub: String(j.sub), email: clean(j.email || '', 120), name: clean(j.given_name || j.name || '', 60) };
+  } finally { clearTimeout(tm); }
+}
+const hasPhone = f => normPh(f.phone).length >= 9;
 const OTP = {}; /* key team:phone -> { hash, salt, exp, tries } (memory only; a restart just means asking for a new code) */
 const OTP_MIN = 10;
 function fanOf(req) { const t = String(req.headers['x-fan-token'] || ''); if (!/^\w{20,64}$/.test(t)) return null; const s = DB.fanSessions[t]; if (!s || s.exp < Date.now()) return null; return DB.fans.find(f => f.id === s.fid) || null; }
 function fanView(f) {
   const ph = normPh(f.phone), owns = DB.orders.some(o => o.team === f.team && normPh(o.phone) === ph && o.status !== 'cancelled' && o.items.some(i => i.kind === 'shirt'));
-  const d = Object.assign({}, f.blob || {}); d.name = f.name || d.name || 'Fan'; d.owns = !!(owns || d.owns); d.phone = f.phone;
+  const d = Object.assign({}, f.blob || {}); d.name = f.name || d.name || 'Fan'; d.owns = !!((ph && owns) || d.owns); d.phone = f.phone || ''; d.email = f.email || ''; d.google = !!f.google;
   d.awarded = f.awarded || 0; d.attended = f.attended || 0; d.sms = !!(f.sms && f.smsAt); return d;
 }
 /* Friday texts go only to fans who ticked the box themselves (smsAt records when). Turning it off clears it. */
@@ -193,7 +209,7 @@ async function api(req, res, u) {
       settings: { jerseyPrice: S.jerseyPrice, shirtShare: S.share.shirt, fanDiscount: S.fanDiscount },
       products: DB.products.filter(x => x.active), matches: DB.matches.filter(m => m.team === t.id).sort((a, b) => a.date < b.date ? -1 : 1),
       posts: DB.posts.filter(x => x.team === t.id).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 30), gallery: DB.gallery.filter(g => g.team === t.id).slice(-24).reverse(),
-      people: DB.people.filter(x => x.team === t.id).sort(peopleOrder), info: clubInfo(t) });
+      people: DB.people.filter(x => x.team === t.id).sort(peopleOrder), info: clubInfo(t), google: GOOGLE_ID || '' });
   }
   if (p === '/api/orders' && M === 'POST') {
     if (limited('order:' + clientIp(req), 20, 36e5)) return send(res, 429, { error: 'Too many orders from this connection. Try again later.' });
@@ -224,7 +240,7 @@ async function api(req, res, u) {
       f = { id: uid(4), team: t.id, phone: clean(b.phone, 20), at: new Date().toISOString() }; DB.fans.push(f);
     }
     /* Friday texts need a number confirmed by code, so only a signed-in fan can switch them on. */
-    if (b.name != null) f.name = clean(b.name, 60); if (b.sms != null && me) setSms(f, !!b.sms);
+    if (b.name != null) f.name = clean(b.name, 60); if (b.sms != null && me) setSms(f, !!b.sms && hasPhone(f));
     if (b.data && typeof b.data === 'object') { const d = Object.assign({}, b.data); delete d.phone; delete d.token; if (JSON.stringify(d).length < 6000) f.blob = d; }
     save(); return send(res, 200, { ok: true });
   }
@@ -255,12 +271,33 @@ async function api(req, res, u) {
       if (!ok) return send(res, 400, { error: 'That code is not right. Check the text and try again.' });
     } else if (code.length !== 6 || hash(code, o.salt) !== o.hash) return send(res, 400, { error: 'That code is not right. Check the text and try again.' });
     delete OTP[k];
-    let f = DB.fans.find(x => x.team === t.id && normPh(x.phone) === ph), isNew = false;
+    let f = DB.fans.find(x => x.team === t.id && normPh(x.phone) === ph), isNew = false; const me = fanOf(req);
+    /* A fan who joined with Google and now confirms a number: add the number to that card, or, if the number already
+       has its own card, keep that card and move the Google sign-in onto it. */
+    if (me && me.team === t.id && !hasPhone(me)) {
+      if (!f) { me.phone = '0' + ph; f = me; }
+      else if (f !== me) { if (!f.google && me.google) { f.google = me.google; f.email = f.email || me.email; } if (!f.name && me.name) f.name = me.name; if (!f.blob && me.blob) f.blob = me.blob;
+        DB.fans = DB.fans.filter(x => x !== me); Object.keys(DB.fanSessions).forEach(s => { if (DB.fanSessions[s].fid === me.id) delete DB.fanSessions[s]; }); }
+    }
     if (!f) { f = { id: uid(4), team: t.id, phone: '0' + ph, at: new Date().toISOString() }; DB.fans.push(f); isNew = true; }
     if (b.sms === true) setSms(f, true);
     f.verified = new Date().toISOString();
     const tok = uid(16); DB.fanSessions[tok] = { fid: f.id, exp: Date.now() + 90 * DAY }; save();
     return send(res, 200, { token: tok, isNew, fan: isNew ? null : fanView(f) });
+  }
+  if (p === '/api/fans/google' && M === 'POST') {
+    if (!GOOGLE_ID) return send(res, 404, { error: 'Google sign-in is not set up yet.' });
+    const b = await readBody(req, 1e4), t = teamBy(clean(b.team, 30)), cred = String(b.credential || '');
+    if (!t || cred.length > 4096 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(cred)) return send(res, 400, { error: 'bad request' });
+    if (limited('gip:' + clientIp(req), 30, 36e5)) return send(res, 429, { error: 'Too many sign-ins from this connection. Try again later.' });
+    let g; try { g = await googleCheck(cred); } catch (e) { console.error(new Date().toISOString(), 'Google check failed', e.message); return send(res, 502, { error: 'We could not reach Google just now. Please try again.' }); }
+    if (!g) return send(res, 401, { error: 'Google could not confirm that sign-in. Please try again.' });
+    const me = fanOf(req); let f = DB.fans.find(x => x.team === t.id && x.google === g.sub), isNew = false;
+    if (!f && me && me.team === t.id && !me.google) { me.google = g.sub; f = me; } /* a signed-in fan adds Google to their card */
+    if (!f) { f = { id: uid(4), team: t.id, phone: '', google: g.sub, at: new Date().toISOString() }; DB.fans.push(f); isNew = true; }
+    if (g.email) f.email = g.email; if (!f.name && g.name) f.name = g.name;
+    const tok = uid(16); DB.fanSessions[tok] = { fid: f.id, exp: Date.now() + 90 * DAY }; save();
+    return send(res, 200, { token: tok, isNew, name: f.name || '', email: f.email || '', fan: isNew ? null : fanView(f) });
   }
   if (p === '/api/fans/lookup' && M === 'POST') {
     const f = fanOf(req); if (!f) return send(res, 401, { error: 'Sign in again.' });
@@ -375,7 +412,7 @@ async function api(req, res, u) {
   if (p === '/api/admin/requests' && M === 'GET') return send(res, 200, mine(DB.requests).slice().reverse().slice(0, 300));
   let rq;
   if ((rq = /^\/api\/admin\/requests\/([\w-]+)$/.exec(p)) && M === 'PUT') { const r = DB.requests.find(x => x.id === rq[1] && x.team === team); if (!r) return send(res, 404, { error: 'not found' }); const b = await readBody(req, 1e4); if (['new', 'contacted', 'done'].includes(b.status)) r.status = b.status; save(); return send(res, 200, r); }
-  if (p === '/api/admin/fans') return send(res, 200, mine(DB.fans).slice().reverse().slice(0, 200).map(f => ({ id: f.id, name: f.name || 'Fan', phone: f.phone, sms: !!(f.sms && f.smsAt), attended: f.attended || 0, at: f.at, points: f.blob ? f.blob.points : 0, owns: !!(f.blob && f.blob.owns) })));
+  if (p === '/api/admin/fans') return send(res, 200, mine(DB.fans).slice().reverse().slice(0, 200).map(f => ({ id: f.id, name: f.name || 'Fan', phone: f.phone || '', email: f.email || '', google: !!f.google, sms: !!(f.sms && f.smsAt), attended: f.attended || 0, at: f.at, points: f.blob ? f.blob.points : 0, owns: !!(f.blob && f.blob.owns) })));
   if (p === '/api/admin/club' && M === 'GET') return send(res, 200, clubInfo(teamBy(team)));
   if (p === '/api/admin/club' && M === 'PUT') {
     const t = teamBy(team), b = await readBody(req, 2e4), i = clubInfo(t);
@@ -440,7 +477,7 @@ function fridayText(team, m) {
   return vs + ', ' + day + ' ' + time + (m.home ? ', home' : ', away') + '. Back the team, get your ticket: https://' + team.host + '/#match Stop texts: ' + team.host + '/#card';
 }
 function fridayStatus(team) {
-  const fans = DB.fans.filter(f => f.team === team.id && f.sms && f.smsAt), m = nextGame(team, new Date());
+  const fans = DB.fans.filter(f => f.team === team.id && f.sms && f.smsAt && hasPhone(f)), m = nextGame(team, new Date());
   return { on: FRIDAY_ON, sender: !!fridaySender(), provider: SMS || null, optedIn: fans.length, hour: FRIDAY_HOUR, max: FRIDAY_MAX, lastWeek: (team.friday || {}).week || null, lastSent: (team.friday || {}).sent || 0, next: m ? { opp: m.opp, date: m.date, text: fridayText(team, m) } : null };
 }
 let fridayBusy = false;
@@ -453,7 +490,7 @@ async function fridayTick() {
       const wk = weekKey(); if ((team.friday || {}).week === wk) continue;
       const m = nextGame(team, new Date()); team.friday = { week: wk, sent: 0, failed: 0, at: new Date().toISOString(), match: m ? m.id : null }; save();
       if (!m) { console.log('Friday texts: no game in the next 9 days for ' + team.name + ', nothing sent.'); continue; }
-      const text = fridayText(team, m), fans = DB.fans.filter(f => f.team === team.id && f.sms && f.smsAt).slice(0, FRIDAY_MAX);
+      const text = fridayText(team, m), fans = DB.fans.filter(f => f.team === team.id && f.sms && f.smsAt && hasPhone(f)).slice(0, FRIDAY_MAX);
       for (const f of fans) {
         try { await sendBroadcast(e164(f.phone), text, sender); team.friday.sent++; } catch (e) { team.friday.failed++; console.error('Friday text failed for one fan:', e.message); }
         await new Promise(r => setTimeout(r, 1100));
