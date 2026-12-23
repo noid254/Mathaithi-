@@ -103,6 +103,10 @@ The log shows `Google sign-in: on`. The server checks every Google sign-in with 
 
 A fan who joins with Google has no phone number yet, so their card shows Add my number: confirming a number by text code adds it to the same card and lets them turn on Friday texts and collect ticket points (tickets are matched by phone number). If that number already had a card, the Google sign-in moves onto that card. A fan who is signed in with their phone and then uses Google gets Google added to the same card. The admin Fans list shows the email and "Google" for these fans.
 
+## Android app on Google Play
+
+`android/` holds the Mathaithi United Android app (a Trusted Web Activity of this site, package `com.tukosoko.mathaithi`). GitHub builds it on every change and, on `main`, attaches the unsigned files to the `android-build` pre-release. `tools/android-sign.sh` signs it on the club server with the club's upload key, which lives in `~/mathaithi-android-key` and never in this repository. The site serves `/.well-known/assetlinks.json` from `ANDROID_SHA256` in `.env`, so the app opens with no address bar, and `/privacy` (privacy policy and how to delete a fan card). Fans can delete their own card under My account. Store listing text, graphics and the Play Console answers are in `android/PLAY-STORE.md`.
+
 ## Install as an app
 
 The site is a Progressive Web App called **Mathaithi United**. `manifest.webmanifest` and the icons in `img/` (made from `img/crest.png`) let phones add it to the home screen; `sw.js` keeps it opening on a weak connection with the last news and fixtures. Visitors see a small "Get the app" card about a second after their first page loads. Install opens the phone's own install prompt where the browser offers one (Chrome and Edge on Android), and otherwise shows the steps (iPhone: Share, then Add to Home Screen). Closing it hides it for a day, and the jersey card waits until it is gone, and the menu has "Get the app". After changing `sw.js`, bump its `VERSION` so phones pick up the new files.
