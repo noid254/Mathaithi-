@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MyClub</string>
+    <string name="pick_title">Pick your team</string>
+    <string name="pick_sub">MyClub becomes your club: its crest and name on your home screen, its games, tickets and shirts inside.</string>
+    <string name="pick_note">You can change team later from your team\'s menu.</string>
+    <string name="pick_moved">%1$s is on your home screen now. If the MyClub icon was there, add %1$s again from your app list.</string>
+</resources>

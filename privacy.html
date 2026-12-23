@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Mathaithi United</title>
+<meta name="description" content="How Mathaithi United FC uses the details fans share on the website and in the MyClub app, and how to delete your fan card.">
+<link rel="icon" href="/img/favicon-48.png">
+<meta name="theme-color" content="#0b0b0f">
+<style>
+body{margin:0;background:#0b0b0f;color:#ececf1;font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:720px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:30px;line-height:1.2;margin:10px 0 4px}h2{font-size:20px;margin:28px 0 6px;color:#f6c400}
+a{color:#f6c400}ul{padding-left:20px}li{margin:4px 0}.note{color:#a0a0ab;font-size:14px}
+.top{display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit;font-weight:700}.top img{width:40px;height:40px}
+</style>
+</head>
+<body>
+<main>
+<a class="top" href="/"><img src="/img/icon-192.png" alt="">Mathaithi United</a>
+<h1>Privacy policy</h1>
+<p class="note">Last updated 23 December 2026. This covers the club website mathaithi.tukosoko.com and the club inside MyClub, the fans' app for Android, which shows the same website.</p>
+
+<p>Mathaithi United FC is a community football club in Kenya. We only ask for the details we need to run your fan card, sell tickets and shirts, and answer you when you contact the club. We do not sell your details, we do not show adverts, and we do not use tracking or analytics tools.</p>
+
+<h2>What we collect and why</h2>
+<ul>
+<li><b>Phone number:</b> to send you a sign-in code, to open your fan card, to match your tickets for attendance points and, only if you ticked the box, to text you on Fridays about the next game.</li>
+<li><b>Name and jersey design:</b> the name and number you choose for your fan card and shirt.</li>
+<li><b>Google account name and email:</b> only if you use Continue with Google, so you can sign in without a code.</li>
+<li><b>Orders:</b> your name, phone number and what you ordered (tickets, shirts, merchandise), so the club can call you to arrange payment and delivery.</li>
+<li><b>Forms you send:</b> academy registrations, requests to join or train with the team, sponsorship and support messages, with the name, phone number and details you type in.</li>
+<li><b>On your phone:</b> your fan card, sign-in and app settings are saved in your browser or the app so you stay signed in. The MyClub app also keeps which team you picked. You can clear them by signing out, or by uninstalling the app.</li>
+</ul>
+
+<h2>Who else handles it</h2>
+<ul>
+<li><b>Twilio</b> sends our sign-in codes and Friday texts to your phone number.</li>
+<li><b>Google</b> handles Continue with Google sign-in, and the website loads its fonts from Google Fonts.</li>
+<li>Our website and its data are kept on the club's own server. Only the club's Patron and admins can see fan details, orders and forms.</li>
+</ul>
+<p>We do not share your details with anyone else unless the law requires it.</p>
+
+<h2>How long we keep it</h2>
+<ul>
+<li>Your fan card stays until you delete it. A sign-in on a phone lasts 90 days.</li>
+<li>Orders and forms are kept as club records. Ask us and we will remove the ones that are yours.</li>
+<li>Friday texts stop as soon as you turn them off on your fan card.</li>
+</ul>
+
+<h2 id="delete">Delete your fan card</h2>
+<p>In the app or on the website, sign in, tap your initial at the top, then tap <b>Delete my fan card</b>. Your name, number, email, points and jersey design are removed straight away. Orders you placed stay with the club as records unless you ask us to remove them.</p>
+<p>If you cannot sign in, contact the club<span id="ph"></span> and tell us the phone number or email on your card. We remove it as soon as we can.</p>
+
+<h2>Children</h2>
+<p>The football academy is for young players, but a parent or guardian fills in the registration. Fan cards are for people aged 13 and over.</p>
+
+<h2>Your rights and contact</h2>
+<p>Under Kenya's Data Protection Act you can ask what we hold about you, ask us to correct it, or ask us to delete it. Contact the club<span id="ph2"></span>, or use the email on our Google Play listing.</p>
+<p class="note">If this policy changes, we update the date at the top of this page.</p>
+</main>
+<script>
+fetch('/api/public').then(function(r){return r.json()}).then(function(a){var p=a&&a.info&&a.info.phone;if(!p)return;['ph','ph2'].forEach(function(id){var e=document.getElementById(id);e.textContent=' on '+p})}).catch(function(){});
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+plugins { id 'com.android.application' }
+
+/* MyClub for Android: fans pick their team, and the app opens that team's site full screen (a Trusted Web Activity).
+   Teams come from teams/teams.json (run teams.py). Site changes reach the app with no new upload.
+   Google Play needs a higher versionCode for every upload; the GitHub build sets it from its run number. */
+def code = (project.findProperty('versionCode') ?: '1') as int
+android {
+    namespace 'com.tukosoko.myclub'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.tukosoko.myclub'
+        minSdk 23
+        targetSdk 36
+        versionCode code
+        versionName "1.0.${code}"
+    }
+    buildTypes {
+        release { minifyEnabled false }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}
