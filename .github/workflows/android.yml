@@ -1,12 +1,13 @@
-# Builds the Mathaithi United Android app (unsigned). The release file is signed afterwards with the club's upload key,
-# which is never stored in this repository.
+# Builds the Mathaithi United Android app. The files it makes are unsigned: the club signs the app bundle on its own
+# server with tools/android-sign.sh, so the signing key never comes near this public repository.
+# On main, the unsigned files are attached to the "android-build" pre-release, where the signing step downloads them.
 name: Android app
 on:
   push:
     paths: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,12 +21,22 @@ jobs:
         with:
           gradle-version: '8.13'
       - name: Build app bundle and APK
-        run: gradle -p android --no-daemon bundleRelease assembleRelease
+        run: gradle -p android --no-daemon -PversionCode=${{ github.run_number }} bundleRelease assembleRelease
+      - name: Name the files
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/bundle/release/*.aab out/mathaithi-united-unsigned.aab
+          cp android/app/build/outputs/apk/release/*.apk out/mathaithi-united-unsigned.apk
+          echo "${{ github.run_number }}" > out/version-code.txt
       - uses: actions/upload-artifact@v4
         with:
           name: mathaithi-android-unsigned
-          path: |
-            android/app/build/outputs/bundle/release/*.aab
-            android/app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
+          path: out/
           retention-days: 30
+      - name: Attach to the android-build pre-release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view android-build >/dev/null 2>&1 || gh release create android-build --prerelease --target main --title "Android build (unsigned)" --notes "Unsigned Mathaithi United app files made by GitHub. Sign the .aab on the club server with tools/android-sign.sh before uploading it to Google Play."
+          gh release upload android-build out/mathaithi-united-unsigned.aab out/mathaithi-united-unsigned.apk out/version-code.txt --clobber

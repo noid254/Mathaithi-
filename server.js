@@ -158,6 +158,7 @@ if (SMS === 'twilio') console.log('SMS: Twilio ' + (VERIFY_SID ? 'Verify service
 /* Continue with Google: the club's own OAuth client ID from Google Cloud (GOOGLE_CLIENT_ID in .env). The ID is public; there is no secret.
    The browser gets a signed ID token from Google, and we ask Google to confirm it is real, unexpired and meant for this client ID. */
 const GOOGLE_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+const ANDROID_PACKAGE = 'com.tukosoko.mathaithi';
 if (GOOGLE_ID) console.log('Google sign-in: on');
 async function googleCheck(cred) {
   const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 8000);
@@ -302,6 +303,12 @@ async function api(req, res, u) {
   if (p === '/api/fans/lookup' && M === 'POST') {
     const f = fanOf(req); if (!f) return send(res, 401, { error: 'Sign in again.' });
     return send(res, 200, { found: true, fan: fanView(f) });
+  }
+  /* A fan can delete their own card (Google Play asks every app with accounts to offer this). Orders stay as club records. */
+  if (p === '/api/fans/delete' && M === 'POST') {
+    const f = fanOf(req); if (!f) return send(res, 401, { error: 'Sign in again.' });
+    DB.fans = DB.fans.filter(x => x !== f); Object.keys(DB.fanSessions).forEach(k => { if (DB.fanSessions[k].fid === f.id) delete DB.fanSessions[k]; });
+    save(); return send(res, 200, { ok: true });
   }
   if (p === '/api/fans/logout' && M === 'POST') { const t = String(req.headers['x-fan-token'] || ''); if (DB.fanSessions[t]) { delete DB.fanSessions[t]; save(); } return send(res, 200, { ok: true }); }
   let im;
@@ -512,7 +519,7 @@ setInterval(() => { fridayTick().catch(e => console.error('Friday texts error', 
 setTimeout(() => { fridayTick().catch(e => console.error('Friday texts error', e)); }, 15000).unref();
 
 /* ---------- static + server ---------- */
-const PUBLIC_OK = /^\/(index\.html|admin\.html|robots\.txt|sw\.js|manifest\.webmanifest|img\/[\w.\-]+|uploads\/[\w.\-]+)$/;
+const PUBLIC_OK = /^\/(index\.html|admin\.html|privacy\.html|robots\.txt|sw\.js|manifest\.webmanifest|img\/[\w.\-]+|uploads\/[\w.\-]+)$/;
 MIME['.txt'] = 'text/plain; charset=utf-8'; MIME['.webmanifest'] = 'application/manifest+json';
 http.createServer(async (req, res) => {
   let u; try { u = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end('Bad request'); }
@@ -523,6 +530,14 @@ http.createServer(async (req, res) => {
   try {
     if (u.pathname.startsWith('/api/')) return await api(req, res, u);
     let p = u.pathname; if (p === '/') p = '/index.html'; if (p === '/admin' || p === '/admin/') p = '/admin.html';
+    if (p === '/privacy' || p === '/privacy/' || p === '/delete-account') p = '/privacy.html';
+    /* Android app link file: lets the Play Store app open the site full screen. Fingerprints come from ANDROID_SHA256 in .env
+       (the upload key and, once Google Play shows it, the Play app signing key), comma separated. */
+    if (p === '/.well-known/assetlinks.json') {
+      const fps = String(process.env.ANDROID_SHA256 || '').split(',').map(x => x.trim().toUpperCase()).filter(x => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*' });
+      return res.end(JSON.stringify(fps.length ? [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: ANDROID_PACKAGE, sha256_cert_fingerprints: fps } }] : []));
+    }
     if (p === '/favicon.ico') p = '/img/favicon-48.png'; if (p === '/apple-touch-icon.png') p = '/img/apple-touch-icon.png';
     if (!PUBLIC_OK.test(p)) { res.writeHead(404); return res.end('Not found'); }
     const f = path.join(ROOT, p); if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end('Not found'); }
