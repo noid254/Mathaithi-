@@ -64,20 +64,24 @@ To reuse NikoSoko's Twilio account on the same server, `node tools/use-nikosoko-
 
 With no provider set, new numbers can still join, but nobody can sign back in to an existing card until a provider is set.
 
-## Becoming a fan, Friday texts and ticket points
+## Becoming a fan, game texts and ticket points
 
-"Become a fan" (a small card on every page for visitors, and the Fan card page) lets people design a jersey with their name and number, confirm their phone with a code, and keep the jersey as their fan profile.
+"Become a fan" (a small card on every page for visitors, and the Fan card page) lets people design a jersey with their name and number, confirm their phone with a code, and keep the jersey as their fan profile. In the installed app (MyClub, or the site added to the home screen) a new user is asked straight away to join with their name and phone number, confirmed by a code; if they skip, they are asked again after 3 days, at most 3 times.
 
-**Friday texts.** Fans who tick the box themselves (it starts unticked, and they can stop it on their fan card) get one text every Friday evening about the next game, with a ticket link. They are off until you set, in `.env`:
+**Game texts.** Fans who tick the box themselves (it starts unticked, as Kenya's data protection rules require, and they can stop it on their fan card) get one text before every game: the kick-off, home or away, and a link to get a ticket and earn attendance points. Each fixture is texted once, 48 hours before kick-off, between 8:00 and 20:00 Nairobi time; a game added later still gets its text if kick-off is more than an hour away. A text is about 150 characters, so it costs one SMS (the links are short: `/t` opens tickets, `/stop` opens the fan card).
+
+Sign-in codes keep going through `SMS_PROVIDER` (Twilio Verify now). Game texts can use a cheaper Kenyan bulk SMS provider through `GAME_SMS_PROVIDER`. With Africa's Talking:
+
+1. Make an account at africastalking.com, create a live (not sandbox) app, note its username and make an API key under Settings.
+2. Top up the account. Its price list shows KES 0.80 per SMS to Safaricom and Airtel at the smallest volume (Twilio is about $0.31, near KES 40, per text to Kenya).
+3. Apply for a sender ID such as MATHAITHI (needs the club's or business's registration documents). The price list shows KES 8,700 for Safaricom only or KES 14,100 for Safaricom and Airtel together. The networks approve it, which takes days to a couple of weeks.
+4. Run this on the server. It asks for the three details (the key is not shown as you type), saves them in `.env` and restarts:
 
 ```
-FRIDAY_TEXTS=on
-FRIDAY_FROM=MATHAITHI          # Twilio: a sender name registered for Kenya (or FRIDAY_MESSAGING_SERVICE_SID)
-# FRIDAY_HOUR=18               # Nairobi time, default 18:00
-# FRIDAY_MAX=300               # most texts in one week, default 300
+cd /var/www/mathaithi && read -p "Africa's Talking username: " U && read -s -p "API key: " K && echo && read -p "Sender ID (leave empty until it is approved): " S && sed -i '/^\(GAME_TEXTS\|GAME_SMS_PROVIDER\|AT_USERNAME\|AT_API_KEY\|AT_SENDER_ID\)=/d' .env && printf 'GAME_TEXTS=on\nGAME_SMS_PROVIDER=africastalking\nAT_USERNAME=%s\nAT_API_KEY=%s\nAT_SENDER_ID=%s\n' "$U" "$K" "$S" >> .env && chmod 600 .env && pm2 restart mathaithi-api && pm2 logs mathaithi-api --lines 8 --nostream
 ```
 
-Kenyan networks don't accept Twilio texts from phone numbers, so a registered sender name is needed. The Fans tab in /admin shows how many fans said yes and the exact text that would go out this week.
+The log then says `Game texts are on (africastalking)`. Until the sender ID is approved, texts go from Africa's Talking's shared sender name, and some networks may not deliver those; run the line again with the sender ID once it is approved. Other settings, all optional: `GAME_TEXT_HOURS` (default 48), `GAME_MAX` (most fans one game's text goes to, default 300). With Twilio instead: `GAME_SMS_PROVIDER=twilio` and `GAME_FROM` set to a sender name registered for Kenya. The older `FRIDAY_TEXTS`, `FRIDAY_FROM` and `FRIDAY_MAX` names still work. The Fans tab in /admin shows how many fans said yes, when the next text goes out and its exact words.
 
 **Ticket points.** Tickets are paid when the club calls the buyer, so attendance points are given when an admin marks the order **paid** in the Orders tab: 20 points per ticket, once per order.
 
@@ -101,7 +105,7 @@ cd /var/www/mathaithi && read -p "Paste the Google client ID: " G && sed -i '/^G
 
 The log shows `Google sign-in: on`. The server checks every Google sign-in with Google (oauth2.googleapis.com) before it opens a card, and only for this client ID.
 
-A fan who joins with Google has no phone number yet, so their card shows Add my number: confirming a number by text code adds it to the same card and lets them turn on Friday texts and collect ticket points (tickets are matched by phone number). If that number already had a card, the Google sign-in moves onto that card. A fan who is signed in with their phone and then uses Google gets Google added to the same card. The admin Fans list shows the email and "Google" for these fans.
+A fan who joins with Google has no phone number yet, so their card shows Add my number: confirming a number by text code adds it to the same card and lets them turn on game texts and collect ticket points (tickets are matched by phone number). If that number already had a card, the Google sign-in moves onto that card. A fan who is signed in with their phone and then uses Google gets Google added to the same card. The admin Fans list shows the email and "Google" for these fans.
 
 ## MyClub, the fans' Android app
 

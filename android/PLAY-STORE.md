@@ -50,7 +50,7 @@ Without this, the installed app shows a browser address bar at the top.
   - Next game and results: fixtures, scores, match reports and the player of the match.
   - Tickets: reserve your ticket for the next game and earn attendance points every time you back the team.
   - Your fan card: join free with your phone number or Google account. Your name goes on the club jersey, and it becomes your fan profile.
-  - Friday texts: if you want them, a text every Friday evening with the next game and a ticket link. Stop them any time on your fan card.
+  - Game texts: if you want them, a text before every game with the kick-off and a ticket link. Stop them any time on your fan card.
   - The team: meet the players, coaches, officials and partners behind your club.
   - Football academy: register your child, come and train with the team, or ask to join as a player.
   - Club shop: put your name on the shirt and wear it to every game. Every shirt and ticket backs your club.
@@ -79,13 +79,13 @@ Without this, the installed app shows a browser address bar at the top.
 - **News app:** No.
 - **Government app, financial features, health features:** No.
 - **Data safety:**
-  - Does the app collect or share user data? Yes, it collects data. It does not share data with third parties (Twilio and Google only handle it for the club).
+  - Does the app collect or share user data? Yes, it collects data. It does not share data with third parties (Twilio, Africa's Talking and Google only handle it for the club).
   - Is all data encrypted in transit? Yes.
   - Can users ask for their data to be deleted? Yes. Account deletion URL: https://mathaithi.tukosoko.com/privacy#delete (and in the app: Log in, tap your initial, Delete my fan card).
   - Data types collected:
     - Personal info > Name: collected, optional, for app functionality and account management.
     - Personal info > Email address: collected, optional (Continue with Google only), for account management.
-    - Personal info > Phone number: collected, optional, for app functionality, account management and developer communications (Friday texts, only when the fan ticks the box).
+    - Personal info > Phone number: collected, optional, for app functionality, account management and developer communications (game texts, only when the fan ticks the box).
     - Financial info > Purchase history: collected, optional, for app functionality (orders of tickets and shirts).
     - Messages > Other in-app messages: collected, optional, for app functionality (academy, join, sponsor and support forms sent to the club).
   - None of it is used for advertising, analytics or personalisation, and none is sold.

@@ -125,14 +125,7 @@ const e164 = (p) => '+254' + normPh(p);
 async function sendSms(to, text) {
   if (SMS === 'log') { console.log('[SMS to ' + to + '] ' + text); return; }
   let r;
-  if (SMS === 'africastalking') {
-    const body = new URLSearchParams({ username: process.env.AT_USERNAME || '', to, message: text }); if (process.env.AT_SENDER_ID) body.set('from', process.env.AT_SENDER_ID);
-    const host = process.env.AT_USERNAME === 'sandbox' ? 'api.sandbox.africastalking.com' : 'api.africastalking.com';
-    r = await fetch('https://' + host + '/version1/messaging', { method: 'POST', headers: { apiKey: process.env.AT_API_KEY || '', Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
-    const j = await r.json().catch(() => ({})), rc = j.SMSMessageData && j.SMSMessageData.Recipients && j.SMSMessageData.Recipients[0];
-    if (!r.ok || !rc || !(rc.statusCode === 100 || rc.statusCode === 101 || rc.statusCode === 102)) throw new Error('Africa\'s Talking: ' + (rc ? rc.status : (j.SMSMessageData && j.SMSMessageData.Message) || r.status));
-    return;
-  }
+  if (SMS === 'africastalking') return sendAT(to, text);
   if (SMS === 'twilio') {
     const sid = process.env.TWILIO_ACCOUNT_SID || '', body = new URLSearchParams({ To: to, Body: text });
     if (process.env.TWILIO_MESSAGING_SERVICE_SID) body.set('MessagingServiceSid', process.env.TWILIO_MESSAGING_SERVICE_SID); else body.set('From', process.env.TWILIO_FROM || '');
@@ -180,7 +173,7 @@ function fanView(f) {
   const d = Object.assign({}, f.blob || {}); d.name = f.name || d.name || 'Fan'; d.owns = !!((ph && owns) || d.owns); d.phone = f.phone || ''; d.email = f.email || ''; d.google = !!f.google;
   d.awarded = f.awarded || 0; d.attended = f.attended || 0; d.sms = !!(f.sms && f.smsAt); return d;
 }
-/* Friday texts go only to fans who ticked the box themselves (smsAt records when). Turning it off clears it. */
+/* Game texts go only to fans who ticked the box themselves (smsAt records when). Turning it off clears it. */
 function setSms(f, on) { if (on) { if (!f.sms || !f.smsAt) { f.sms = true; f.smsAt = new Date().toISOString(); } } else { f.sms = false; delete f.smsAt; } }
 /* Attendance points: 20 per ticket, given once, when an admin marks the order paid (tickets are paid offline for now). */
 const TICKET_POINTS = 20;
@@ -240,7 +233,7 @@ async function api(req, res, u) {
       if (limited('fan:' + clientIp(req), 10, 36e5)) return send(res, 429, { error: 'Too many sign-ups from this connection. Try again later.' });
       f = { id: uid(4), team: t.id, phone: clean(b.phone, 20), at: new Date().toISOString() }; DB.fans.push(f);
     }
-    /* Friday texts need a number confirmed by code, so only a signed-in fan can switch them on. */
+    /* Game texts need a number confirmed by code, so only a signed-in fan can switch them on. */
     if (b.name != null) f.name = clean(b.name, 60); if (b.sms != null && me) setSms(f, !!b.sms && hasPhone(f));
     if (b.data && typeof b.data === 'object') { const d = Object.assign({}, b.data); delete d.phone; delete d.token; if (JSON.stringify(d).length < 6000) f.blob = d; }
     save(); return send(res, 200, { ok: true });
@@ -414,7 +407,7 @@ async function api(req, res, u) {
   if (p === '/api/admin/summary') return send(res, 200, Object.assign(summary(team), { settings: { share: DB.settings.share, jerseyPrice: DB.settings.jerseyPrice }, payouts: DB.payouts.filter(x => x.team === team).reverse(), team: teamBy(team) }));
   let om;
   if ((om = /^\/api\/admin\/orders\/([\w-]+)$/.exec(p)) && M === 'PUT') { const o = DB.orders.find(x => x.id === om[1] && x.team === team); if (!o) return send(res, 404, { error: 'not found' }); const b = await readBody(req, 1e4); if (['new', 'paid', 'cancelled'].includes(b.status) && !['processed', 'shipped'].includes(o.status)) { o.status = b.status; awardTickets(o); save(); } return send(res, 200, o); }
-  if (p === '/api/admin/texts') return send(res, 200, fridayStatus(teamBy(team)));
+  if (p === '/api/admin/texts') return send(res, 200, gameStatus(teamBy(team)));
   if (p === '/api/admin/orders') return send(res, 200, mine(DB.orders).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 200));
   if (p === '/api/admin/requests' && M === 'GET') return send(res, 200, mine(DB.requests).slice().reverse().slice(0, 300));
   let rq;
@@ -462,61 +455,82 @@ function fill(kind, it, b) {
   else { if (/^(uploads|img)\/[\w.\-]+$/.test(b.url || '')) it.url = b.url; if ('caption' in b) it.caption = clean(b.caption, 80); }
 }
 
-/* ---------- Friday texts: the next game and a ticket link, to fans who opted in ---------- */
-/* Off unless FRIDAY_TEXTS=on and a sender is set. Kenyan networks don't accept texts from phone numbers (long codes),
-   so Twilio needs FRIDAY_FROM = a sender name registered for Kenya (e.g. MATHAITHI) or FRIDAY_MESSAGING_SERVICE_SID with
-   one. Africa's Talking uses AT_SENDER_ID. Sent once a week, Friday from FRIDAY_HOUR (default 18) Nairobi time, for a game
-   in the next 9 days. FRIDAY_MAX (default 300) caps how many texts go out in one week, to protect the credit. */
-const FRIDAY_ON = (process.env.FRIDAY_TEXTS || '').toLowerCase() === 'on', FRIDAY_HOUR = +process.env.FRIDAY_HOUR || 18, FRIDAY_MAX = +process.env.FRIDAY_MAX || 300;
+/* ---------- Game texts: before every home or away game, a ticket link to fans who opted in ---------- */
+/* Off unless GAME_TEXTS=on (FRIDAY_TEXTS=on, the older name, still works). Sign-in codes keep using SMS_PROVIDER;
+   game texts can use another provider with GAME_SMS_PROVIDER, for example Africa's Talking for cheap Kenyan bulk SMS
+   while codes stay on Twilio Verify.
+     africastalking: AT_USERNAME, AT_API_KEY and AT_SENDER_ID (a sender name registered with Safaricom and Airtel).
+     twilio: GAME_FROM (or FRIDAY_FROM) = a sender name registered for Kenya, or GAME_MESSAGING_SERVICE_SID.
+     log: prints the texts to the server log, for testing.
+   Each fixture gets one text, GAME_TEXT_HOURS (default 48) before kick-off, sent between 8:00 and 20:00 Nairobi time.
+   A game added later than that still gets its text, as long as kick-off is more than an hour away.
+   GAME_MAX (default 300) caps how many fans one game's text goes to, to protect the credit. */
+const env = (k, d) => process.env[k] != null && process.env[k] !== '' ? process.env[k] : d;
+const GAME_ON = /^on$/i.test(env('GAME_TEXTS', env('FRIDAY_TEXTS', ''))), GAME_SMS = env('GAME_SMS_PROVIDER', SMS).toLowerCase();
+const GAME_HOURS = +env('GAME_TEXT_HOURS', 48) || 48, GAME_MAX = +env('GAME_MAX', env('FRIDAY_MAX', 300)) || 300;
 const nairobi = (d) => new Date((d || new Date()).getTime() + 3 * 36e5); /* UTC+3, no daylight saving */
-function weekKey(d) { const n = nairobi(d), t = new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate())); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 2) % 7)); return t.toISOString().slice(0, 10); } /* the Friday that starts the week */
-function fridaySender() {
-  if (SMS === 'twilio') return process.env.FRIDAY_MESSAGING_SERVICE_SID ? { svc: process.env.FRIDAY_MESSAGING_SERVICE_SID } : process.env.FRIDAY_FROM ? { from: process.env.FRIDAY_FROM } : null;
-  if (SMS === 'africastalking') return process.env.AT_SENDER_ID ? { at: true } : null;
-  if (SMS === 'log') return { log: true };
+function gameSender() {
+  if (GAME_SMS === 'africastalking') return process.env.AT_USERNAME && process.env.AT_API_KEY ? { at: true } : null;
+  if (GAME_SMS === 'twilio') { const svc = env('GAME_MESSAGING_SERVICE_SID', env('FRIDAY_MESSAGING_SERVICE_SID', '')), from = env('GAME_FROM', env('FRIDAY_FROM', '')); return svc ? { svc } : from ? { from } : null; }
+  if (GAME_SMS === 'log') return { log: true };
   return null;
 }
-function nextGame(team, from) { const t0 = (from || new Date()).getTime(); return DB.matches.filter(m => m.team === team.id && m.status === 'fixture' && new Date(m.date).getTime() > t0 && new Date(m.date).getTime() < t0 + 9 * DAY).sort((a, b) => a.date < b.date ? -1 : 1)[0] || null; }
-function fridayText(team, m) {
+const optedIn = team => DB.fans.filter(f => f.team === team.id && f.sms && f.smsAt && hasPhone(f));
+function nextGame(team, from) { const t0 = (from || new Date()).getTime(); return DB.matches.filter(m => m.team === team.id && m.status === 'fixture' && new Date(m.date).getTime() > t0).sort((a, b) => a.date < b.date ? -1 : 1)[0] || null; }
+function gameText(team, m) {
   const d = nairobi(new Date(m.date)), day = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }), time = d.toISOString().slice(11, 16);
   const vs = m.home ? team.short + ' v ' + m.opp : m.opp + ' v ' + team.short;
   /* Kept to one SMS (160 characters) where it can be, since each part is charged. */
-  return vs + ', ' + day + ' ' + time + (m.home ? ', home' : ', away') + '. Back the team, get your ticket: https://' + team.host + '/#match Stop texts: ' + team.host + '/#card';
+  return vs + ', ' + day + ' ' + time + (m.home ? ' (home)' : ' (away)') + '. Support ' + team.name + ', get a ticket & earn points: ' + team.host + '/t Stop: ' + team.host + '/stop';
 }
-function fridayStatus(team) {
-  const fans = DB.fans.filter(f => f.team === team.id && f.sms && f.smsAt && hasPhone(f)), m = nextGame(team, new Date());
-  return { on: FRIDAY_ON, sender: !!fridaySender(), provider: SMS || null, optedIn: fans.length, hour: FRIDAY_HOUR, max: FRIDAY_MAX, lastWeek: (team.friday || {}).week || null, lastSent: (team.friday || {}).sent || 0, next: m ? { opp: m.opp, date: m.date, text: fridayText(team, m) } : null };
+function gameDue(m, now) {
+  const k = new Date(m.date).getTime(), t = now.getTime(), h = nairobi(now).getUTCHours();
+  return m.status === 'fixture' && !m.texted && k - t > 36e5 && k - t <= GAME_HOURS * 36e5 && h >= 8 && h < 20;
 }
-let fridayBusy = false;
-async function fridayTick() {
-  if (!FRIDAY_ON || fridayBusy) return; const sender = fridaySender(); if (!sender) return;
-  const n = nairobi(); if (n.getUTCDay() !== 5 || n.getUTCHours() < FRIDAY_HOUR) return;
-  fridayBusy = true;
+function gameStatus(team) {
+  const m = nextGame(team, new Date()), sendAt = m ? new Date(Math.max(Date.now(), new Date(m.date).getTime() - GAME_HOURS * 36e5)) : null;
+  const last = DB.matches.filter(x => x.team === team.id && x.texted).sort((a, b) => a.texted.at < b.texted.at ? 1 : -1)[0];
+  return { on: GAME_ON, sender: !!gameSender(), provider: GAME_SMS || null, optedIn: optedIn(team).length, hours: GAME_HOURS, max: GAME_MAX,
+    last: last ? { opp: last.opp, date: last.date, at: last.texted.at, sent: last.texted.sent, failed: last.texted.failed } : null,
+    next: m ? { opp: m.opp, date: m.date, text: gameText(team, m), sendAt: m.texted ? null : sendAt.toISOString(), sent: !!m.texted } : null };
+}
+let gameBusy = false;
+async function gameTick() {
+  if (!GAME_ON || gameBusy) return; const sender = gameSender(); if (!sender) return;
+  gameBusy = true;
   try {
+    const now = new Date();
     for (const team of DB.teams.filter(t => t.active)) {
-      const wk = weekKey(); if ((team.friday || {}).week === wk) continue;
-      const m = nextGame(team, new Date()); team.friday = { week: wk, sent: 0, failed: 0, at: new Date().toISOString(), match: m ? m.id : null }; save();
-      if (!m) { console.log('Friday texts: no game in the next 9 days for ' + team.name + ', nothing sent.'); continue; }
-      const text = fridayText(team, m), fans = DB.fans.filter(f => f.team === team.id && f.sms && f.smsAt && hasPhone(f)).slice(0, FRIDAY_MAX);
-      for (const f of fans) {
-        try { await sendBroadcast(e164(f.phone), text, sender); team.friday.sent++; } catch (e) { team.friday.failed++; console.error('Friday text failed for one fan:', e.message); }
-        await new Promise(r => setTimeout(r, 1100));
+      for (const m of DB.matches.filter(x => x.team === team.id && gameDue(x, now))) {
+        const text = gameText(team, m), fans = optedIn(team).slice(0, GAME_MAX);
+        m.texted = { at: new Date().toISOString(), sent: 0, failed: 0 }; save();
+        for (const f of fans) {
+          try { await sendBroadcast(e164(f.phone), text, sender); m.texted.sent++; } catch (e) { m.texted.failed++; console.error('Game text failed for one fan:', e.message); }
+          await new Promise(r => setTimeout(r, 1100));
+        }
+        save(); console.log('Game texts for ' + team.name + ' v ' + m.opp + ': ' + m.texted.sent + ' sent, ' + m.texted.failed + ' failed.');
       }
-      save(); console.log('Friday texts for ' + team.name + ': ' + team.friday.sent + ' sent, ' + team.friday.failed + ' failed.');
     }
-  } finally { fridayBusy = false; }
+  } finally { gameBusy = false; }
+}
+async function sendAT(to, text) {
+  const body = new URLSearchParams({ username: process.env.AT_USERNAME || '', to, message: text }); if (process.env.AT_SENDER_ID) body.set('from', process.env.AT_SENDER_ID);
+  const host = process.env.AT_USERNAME === 'sandbox' ? 'api.sandbox.africastalking.com' : 'api.africastalking.com';
+  const r = await fetch('https://' + host + '/version1/messaging', { method: 'POST', headers: { apiKey: process.env.AT_API_KEY || '', Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
+  const j = await r.json().catch(() => ({})), rc = j.SMSMessageData && j.SMSMessageData.Recipients && j.SMSMessageData.Recipients[0];
+  if (!r.ok || !rc || !(rc.statusCode === 100 || rc.statusCode === 101 || rc.statusCode === 102)) throw new Error('Africa\'s Talking: ' + (rc ? rc.status : (j.SMSMessageData && j.SMSMessageData.Message) || r.status));
 }
 async function sendBroadcast(to, text, sender) {
-  if (sender.log) { console.log('[Friday SMS to ' + to + '] ' + text); return; }
-  if (sender.at) return sendSms(to, text);
+  if (sender.log) { console.log('[Game SMS to ' + to + '] ' + text); return; }
+  if (sender.at) return sendAT(to, text);
   const sid = process.env.TWILIO_ACCOUNT_SID || '', body = new URLSearchParams({ To: to, Body: text });
   if (sender.svc) body.set('MessagingServiceSid', sender.svc); else body.set('From', sender.from);
   const r = await fetch('https://api.twilio.com/2010-04-01/Accounts/' + encodeURIComponent(sid) + '/Messages.json', { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(sid + ':' + (process.env.TWILIO_AUTH_TOKEN || '')).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error('Twilio ' + (j.code || r.status) + ' ' + (j.message || '')); }
 }
-if (FRIDAY_ON) { console.log(fridaySender() ? 'Friday texts are on: ' + FRIDAY_HOUR + ':00 Nairobi time on Fridays.' : 'FRIDAY_TEXTS=on but no sender is set (FRIDAY_FROM or FRIDAY_MESSAGING_SERVICE_SID for Twilio, AT_SENDER_ID for Africa\'s Talking), so nothing will be sent.'); }
-setInterval(() => { fridayTick().catch(e => console.error('Friday texts error', e)); }, 5 * 6e4).unref();
-setTimeout(() => { fridayTick().catch(e => console.error('Friday texts error', e)); }, 15000).unref();
+if (GAME_ON) { const g = gameSender(); console.log(g ? 'Game texts are on (' + GAME_SMS + '): one text ' + GAME_HOURS + ' hours before each game' + (g.at && !process.env.AT_SENDER_ID ? '. AT_SENDER_ID is not set, so texts go from Africa\'s Talking\'s shared sender.' : '.') : 'GAME_TEXTS=on but no sender is set for ' + (GAME_SMS || 'any provider') + ' (see the README, Game texts), so nothing will be sent.'); }
+setInterval(() => { gameTick().catch(e => console.error('Game texts error', e)); }, 5 * 6e4).unref();
+setTimeout(() => { gameTick().catch(e => console.error('Game texts error', e)); }, 15000).unref();
 
 /* ---------- static + server ---------- */
 const PUBLIC_OK = /^\/(index\.html|admin\.html|privacy\.html|robots\.txt|sw\.js|manifest\.webmanifest|img\/[\w.\-]+|uploads\/[\w.\-]+)$/;
@@ -531,6 +545,8 @@ http.createServer(async (req, res) => {
     if (u.pathname.startsWith('/api/')) return await api(req, res, u);
     let p = u.pathname; if (p === '/') p = '/index.html'; if (p === '/admin' || p === '/admin/') p = '/admin.html';
     if (p === '/privacy' || p === '/privacy/' || p === '/delete-account') p = '/privacy.html';
+    /* Short links for game texts, so a text fits in one SMS: /t opens the matches and tickets, /stop the fan card (to stop texts). */
+    if (p === '/t' || p === '/stop') { res.writeHead(302, { Location: p === '/t' ? '/#match' : '/#card', 'Cache-Control': 'no-cache' }); return res.end(); }
     /* Android app link file: lets the MyClub app open this team site full screen. Fingerprints come from ANDROID_SHA256 in .env
        (the upload key and, once Google Play shows it, the Play app signing key), comma separated. */
     if (p === '/.well-known/assetlinks.json') {
