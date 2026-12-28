@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Get the app · Mathaithi United</title>
+<meta name="description" content="Get the Mathaithi United app on your phone: fixtures, tickets, the team, the academy and your fan card.">
+<meta property="og:title" content="Get the Mathaithi United app">
+<meta property="og:description" content="Fixtures, tickets, the team, the academy and your fan card, on your home screen.">
+<meta property="og:image" content="/img/icon-512.png">
+<meta name="theme-color" content="#0b0b0f">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/img/favicon-48.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b0b0f;color:#ececf1;font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;min-height:100vh}
+main{max-width:520px;margin:0 auto;padding:32px 20px 48px;text-align:center}
+.crest{width:120px;height:120px;object-fit:contain;margin:8px auto 10px;display:block}
+h1{font-size:30px;line-height:1.15;margin:6px 0 8px;text-transform:uppercase;letter-spacing:.5px}
+.lead{color:#b4b4bf;margin:0 auto 22px;max-width:420px}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:15px 18px;border-radius:999px;border:0;font:700 16px/1 inherit;cursor:pointer;text-decoration:none;margin:10px 0}
+.btn.main{background:#f6c400;color:#0b0b0f}
+.btn.line{background:transparent;color:#ececf1;border:1.5px solid #3a3a46}
+.btn[hidden]{display:none}
+.card{background:#16161d;border-radius:18px;padding:18px 18px 8px;margin:18px 0;text-align:left}
+.card h2{font-size:17px;margin:0 0 8px}
+.card ol{margin:0 0 10px;padding-left:20px}.card li{margin:4px 0}
+.note{color:#8f8f9b;font-size:13px}
+.list{list-style:none;padding:0;margin:20px 0 0;text-align:left;color:#cfcfd8}
+.list li{padding:6px 0 6px 28px;position:relative}.list li:before{content:"";position:absolute;left:6px;top:14px;width:8px;height:8px;border-radius:50%;background:#f6c400}
+.done{color:#7fd6a8;font-weight:600}
+a{color:#f6c400}
+</style>
+</head>
+<body>
+<main>
+<img class="crest" id="crest" src="/img/icon-512.png" alt="">
+<h1 id="title">Get the Mathaithi United app</h1>
+<p class="lead">Fixtures, tickets, the team, the academy and your fan card, one tap from your home screen. Free.</p>
+
+<p class="done" id="installed" hidden>The app is on this phone. Open it from your home screen.</p>
+<button class="btn main" id="install" hidden>Install the app</button>
+<a class="btn main" id="play" hidden>Get it on Google Play</a>
+<a class="btn line" id="open" href="/?source=download">Open the site instead</a>
+
+<div class="card" id="ios" hidden>
+<h2>On iPhone or iPad</h2>
+<ol><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button at the bottom of the screen.</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
+</div>
+<div class="card" id="android" hidden>
+<h2>On Android</h2>
+<ol><li>Open this page in <b>Chrome</b>.</li><li>Tap the menu (the three dots at the top right).</li><li>Tap <b>Install app</b> or <b>Add to Home screen</b>.</li></ol>
+</div>
+<div class="card" id="desktop" hidden>
+<h2>On a computer</h2>
+<p style="margin:0 0 10px">Open this page on your phone, or in Chrome or Edge use the install icon at the right of the address bar.</p>
+</div>
+
+<ul class="list">
+<li>Next game, results and match reports</li>
+<li>Tickets for home games, with attendance points</li>
+<li>Your fan card with your name on the jersey</li>
+<li>The squad, the academy and the club shop</li>
+</ul>
+<p class="note" style="margin-top:22px"><a href="/privacy">Privacy policy</a></p>
+</main>
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)},ua=navigator.userAgent;
+  var ios=/iphone|ipad|ipod/i.test(ua)||(/Macintosh/.test(ua)&&'ontouchend' in document),android=/android/i.test(ua);
+  var standalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
+  var evt=null;
+  if(standalone){$('installed').hidden=false;$('open').textContent='Open the app';$('open').className='btn main'}
+  else if(ios)$('ios').hidden=false;else if(android)$('android').hidden=false;else $('desktop').hidden=false;
+  window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();evt=e;if(!standalone){$('install').hidden=false;$('android').hidden=true;$('desktop').hidden=true}});
+  window.addEventListener('appinstalled',function(){evt=null;$('install').hidden=true;$('installed').hidden=false;$('android').hidden=true;$('desktop').hidden=true});
+  $('install').onclick=function(){if(!evt)return;evt.prompt();evt.userChoice.then(function(){evt=null;$('install').hidden=true}).catch(function(){})};
+  fetch('/api/public').then(function(r){return r.json()}).then(function(a){var t=a&&a.team;if(t&&t.name){$('title').textContent='Get the '+t.name+' app';document.title='Get the app · '+t.name;if(t.crest)$('crest').src='/'+String(t.crest).replace(/^\//,'')}
+    if(a&&a.play&&android&&!standalone){$('play').href=a.play;$('play').hidden=false}}).catch(function(){});
+  if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('/sw.js').catch(function(){});
+})();
+</script>
+</body>
+</html>

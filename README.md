@@ -111,6 +111,18 @@ A fan who joins with Google has no phone number yet, so their card shows Add my 
 
 `android/` holds MyClub (package `com.tukosoko.myclub`), the fans' app for Google Play. A fan picks their team on first open; the app then shows that team's crest and name on the home screen and opens the team's site full screen (a Trusted Web Activity). Teams are listed in `android/teams/teams.json` with their crests in `android/teams/`; `android/teams.py` turns that list into the app's icons and home-screen entries (GitHub runs it before every build). GitHub builds the app on every change and, on `main`, attaches the unsigned files to the `android-build` pre-release. `tools/android-sign.sh` signs it on the server with the upload key in `~/myclub-android-key`, never in this repository. The site serves `/.well-known/assetlinks.json` from `ANDROID_SHA256` in `.env` so MyClub opens it with no address bar, and `/privacy` (privacy policy and how to delete a fan card). Inside MyClub the menu has Change team. Fans can delete their own card under My account. Store listing, graphics, Play Console answers and how to add a team are in `android/PLAY-STORE.md`.
 
+## Download page
+
+`/download` (also `/app`) is a page to share with fans: it installs the site as the club's app (one tap on Android Chrome, Share then Add to Home Screen on iPhone), and shows a Google Play button on Android once MyClub is live there. It uses the team's name and crest from the site, so every team site gets its own. The site footer links to it, and the menu has "Share the app", which sends the page's link through WhatsApp or any other app on the phone.
+
+When MyClub is public on Google Play, turn on the Play button with:
+
+```
+cd /var/www/mathaithi && sed -i '/^PLAY_LISTED=/d' .env && echo "PLAY_LISTED=on" >> .env && pm2 restart mathaithi-api
+```
+
+A direct APK download is not offered. The signed build is an `.aab`, which only Google Play can install. An APK for direct download would need Android's `apksigner` on the server (part of Google's Android build tools), fans would have to allow "install unknown apps", and they would get no automatic updates. A copy installed that way also cannot later update from Google Play, so Google Play stays the Android route.
+
 ## Install as an app
 
 The site is a Progressive Web App called **Mathaithi United**. `manifest.webmanifest` and the icons in `img/` (made from `img/crest.png`) let phones add it to the home screen; `sw.js` keeps it opening on a weak connection with the last news and fixtures. Visitors see a small "Get the app" card about a second after their first page loads. Install opens the phone's own install prompt where the browser offers one (Chrome and Edge on Android), and otherwise shows the steps (iPhone: Share, then Add to Home Screen). Closing it hides it for a day, and the jersey card waits until it is gone, and the menu has "Get the app". After changing `sw.js`, bump its `VERSION` so phones pick up the new files.

@@ -99,3 +99,4 @@ A new personal developer account must run a closed test with at least 12 testers
 3. Create a release, upload the signed `.aab` from step 1, and roll it out.
 4. Share the opt-in link with the testers. Each tester opens it, accepts, installs the app from Google Play, and keeps it installed for the 14 days.
 5. After 14 days, apply for production access from the Dashboard and answer Google's questions about the test.
+6. Once MyClub is public, turn on the Google Play button on `/download` (see the README, Download page).
