@@ -79,7 +79,7 @@ Without this, the installed app shows a browser address bar at the top.
 - **News app:** No.
 - **Government app, financial features, health features:** No.
 - **Data safety:**
-  - Does the app collect or share user data? Yes, it collects data. It does not share data with third parties (Twilio, Africa's Talking and Google only handle it for the club).
+  - Does the app collect or share user data? Yes, it collects data. It does not share data with third parties (Twilio, Talk Sasa, Africa's Talking and Google only handle it for the club).
   - Is all data encrypted in transit? Yes.
   - Can users ask for their data to be deleted? Yes. Account deletion URL: https://mathaithi.tukosoko.com/privacy#delete (and in the app: Log in, tap your initial, Delete my fan card).
   - Data types collected:

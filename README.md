@@ -23,7 +23,11 @@ Add `--remove-products` to also remove the six demo shop items, and `--remove-ph
 
 ## Sample logins
 
-At start-up the server switches off any account still on its demo password (`super`, `coach`, `rovers`, `stars`). To use the super console again, start the server once with `SUPER_PASSWORD` set to a new password of 8+ characters.
+At start-up the server switches off any account still on its demo password (`super`, `coach`, `rovers`, `stars`). They stay off.
+
+## Developer (super admin)
+
+The developer has the top login, over the whole platform: the super console with every club, shop items, orders, payouts, new clubs and the SMS settings, and can open any club to manage it (its admins included). Each Patron and admin only ever sees their own club. The Patron cannot change or remove it. On start-up the server makes it if it isn't there: user name `0736667402`, password `admin`, and the first sign-in at `/admin` must set a new password (6+ characters, not `admin`). `SUPER_PHONE` in `.env` can name another number, and `SUPER_PASSWORD` (8+ characters) sets its password straight away; changing `SUPER_PASSWORD` and restarting resets it, which is the way back in if the password is forgotten.
 
 ## Patron and admins
 
@@ -70,7 +74,19 @@ With no provider set, new numbers can still join, but nobody can sign back in to
 
 **Game texts.** Fans who tick the box themselves (it starts unticked, as Kenya's data protection rules require, and they can stop it on their fan card) get one text before every game: the kick-off, home or away, and a link to get a ticket and earn attendance points. Each fixture is texted once, 48 hours before kick-off, between 8:00 and 20:00 Nairobi time; a game added later still gets its text if kick-off is more than an hour away. A text is about 150 characters, so it costs one SMS (the links are short: `/t` opens tickets, `/stop` opens the fan card).
 
-Sign-in codes keep going through `SMS_PROVIDER` (Twilio Verify now). Game texts can use a cheaper Kenyan bulk SMS provider through `GAME_SMS_PROVIDER`. With Africa's Talking:
+Sign-in codes keep going through `SMS_PROVIDER` (Twilio Verify now). Game texts can use a cheaper Kenyan bulk SMS provider through `GAME_SMS_PROVIDER`.
+
+With Talk Sasa (the Mathaithi account), the developer sets it up in the browser: sign in at `/admin` with the developer login, open the **SMS** tab, pick Talk Sasa, paste the API token and the approved sender ID, set Game texts to On and press Save. The token is kept on the server in `data/sms.json` (readable by the server only, not in `db.json` or its backups) and the page only ever shows its last 4 characters. **Send a test text** on the same tab sends one text to any number, to check the account before game day. The same tab takes Africa's Talking keys. Settings saved there win over `.env`, and they take effect without a restart.
+
+The same thing from the server, if the browser is not handy (the token stays hidden while you type):
+
+```
+cd /var/www/mathaithi && read -s -p "Talk Sasa API token: " K && echo && read -p "Talk Sasa sender ID: " S && sed -i '/^\(GAME_TEXTS\|GAME_SMS_PROVIDER\|TALKSASA_API_TOKEN\|TALKSASA_SENDER_ID\)=/d' .env && printf 'GAME_TEXTS=on\nGAME_SMS_PROVIDER=talksasa\nTALKSASA_API_TOKEN=%s\nTALKSASA_SENDER_ID=%s\n' "$K" "$S" >> .env && chmod 600 .env && pm2 restart mathaithi-api && pm2 logs mathaithi-api --lines 8 --nostream
+```
+
+The log then says `Game texts are on (talksasa), from <sender ID>`, and `node tools/sms-test.js 07XXXXXXXX` sends a test text. Talk Sasa sends to `2547…` numbers and takes up to 160 characters, which the game text keeps under. If the Talk Sasa dashboard shows a different send address, add `TALKSASA_URL=` with it. `SMS_PROVIDER=talksasa` would send sign-in codes through Talk Sasa too, but Twilio Verify stays the default for codes.
+
+With Africa's Talking:
 
 1. Make an account at africastalking.com, create a live (not sandbox) app, note its username and make an API key under Settings.
 2. Top up the account. Its price list shows KES 0.80 per SMS to Safaricom and Airtel at the smallest volume (Twilio is about $0.31, near KES 40, per text to Kenya).

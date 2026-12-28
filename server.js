@@ -71,7 +71,7 @@ ensurePatron();
 const SAMPLE_PW = { super: 'super123', coach: 'coach123', rovers: 'rovers123', stars: 'stars123' };
 function lockSampleAccounts() {
   let changed = false;
-  const sp = process.env.SUPER_PASSWORD, su = DB.users.find(u => u.username === 'super');
+  const sp = '', su = DB.users.find(u => u.username === 'super'); /* SUPER_PASSWORD now belongs to the developer login */
   if (su && sp && (su.locked || hash(SAMPLE_PW.super, su.salt) === su.hash)) {
     if (sp.length < 8 || sp === SAMPLE_PW.super) console.error('SUPER_PASSWORD must be 8+ characters and not the sample password. "super" was not changed.');
     else { su.salt = uid(8); su.hash = hash(sp, su.salt); delete su.locked; changed = true; console.log('Password for "super" set from SUPER_PASSWORD.'); }
@@ -83,6 +83,29 @@ function lockSampleAccounts() {
   if (changed) { Object.keys(DB.sessions).forEach(k => { const us = DB.users.find(u => u.id === DB.sessions[k].uid); if (!us || us.locked) delete DB.sessions[k]; }); save(); }
 }
 lockSampleAccounts();
+/* The developer's own login: a super admin over every team, the shop settings and payouts, which the Patron cannot
+   change or remove (the Patron only manages the team's admins). The user name is the developer's phone number.
+   Like the Patron, the first sign-in uses the password "admin" and must set a new one straight away.
+   SUPER_PHONE in .env can name another number; SUPER_PASSWORD (8+ characters) sets the password and skips that step. */
+const DEVELOPER = process.env.SUPER_PHONE || '0736667402';
+function ensureDeveloper() {
+  const un = phoneUser(DEVELOPER), sp = String(process.env.SUPER_PASSWORD || '');
+  if (!un) { console.error('SUPER_PHONE is not a Kenyan mobile number, so no developer login was made.'); return; }
+  if (un === phoneUser(PATRON.phone)) { console.error('The developer number is the Patron\'s number, so no developer login was made.'); return; }
+  const good = sp.length >= 8 && sp !== DEFAULT_PW && sp !== SAMPLE_PW.super;
+  if (sp && !good) console.error('SUPER_PASSWORD must be 8+ characters and not a sample password, so it was not used.');
+  const tag = good ? crypto.createHash('sha256').update('dev:' + sp).digest('hex').slice(0, 16) : null;
+  let u = DB.users.find(x => x.username === un), changed = false;
+  if (!u) {
+    u = mkUser(un, good ? sp : DEFAULT_PW, 'super', null, 'Developer'); if (good) u.pwTag = tag; else u.mustChange = true;
+    DB.users.push(u); changed = true; console.log('Developer login ready: ' + un + (good ? '' : ' (first sign-in: password "admin", then set a new one)'));
+  } else {
+    if (u.role !== 'super') { u.role = 'super'; u.team = null; delete u.invite; changed = true; console.log('Developer login ' + un + ' is now a super admin.'); }
+    if (good && u.pwTag !== tag) { u.salt = uid(8); u.hash = hash(sp, u.salt); u.pwTag = tag; delete u.locked; delete u.mustChange; changed = true; console.log('Developer password set from SUPER_PASSWORD.'); }
+  }
+  if (changed) { Object.keys(DB.sessions).forEach(k => { if (DB.sessions[k].uid === u.id) delete DB.sessions[k]; }); save(); }
+}
+ensureDeveloper();
 
 /* ---------- helpers ---------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -118,7 +141,7 @@ function saveImage(dataUrl) {
 }
 
 /* ---------- fan sign-in by SMS code ---------- */
-/* SMS_PROVIDER picks how codes are sent: africastalking, twilio, or log (prints the code to the server log, for testing only).
+/* SMS_PROVIDER picks how codes are sent: talksasa, africastalking, twilio, or log (prints the code to the server log, for testing only).
    With no provider set, fans can still join, but signing back in to an existing fan card is switched off. */
 const SMS = (process.env.SMS_PROVIDER || '').toLowerCase();
 const e164 = (p) => '+254' + normPh(p);
@@ -126,6 +149,7 @@ async function sendSms(to, text) {
   if (SMS === 'log') { console.log('[SMS to ' + to + '] ' + text); return; }
   let r;
   if (SMS === 'africastalking') return sendAT(to, text);
+  if (SMS === 'talksasa') return sendTalkSasa(to, text);
   if (SMS === 'twilio') {
     const sid = process.env.TWILIO_ACCOUNT_SID || '', body = new URLSearchParams({ To: to, Body: text });
     if (process.env.TWILIO_MESSAGING_SERVICE_SID) body.set('MessagingServiceSid', process.env.TWILIO_MESSAGING_SERVICE_SID); else body.set('From', process.env.TWILIO_FROM || '');
@@ -135,7 +159,7 @@ async function sendSms(to, text) {
   }
   throw new Error('No SMS provider set');
 }
-if (SMS && !['log', 'africastalking', 'twilio'].includes(SMS)) console.error('SMS_PROVIDER "' + SMS + '" is not known. Use africastalking, twilio or log.');
+if (SMS && !['log', 'talksasa', 'africastalking', 'twilio'].includes(SMS)) console.error('SMS_PROVIDER "' + SMS + '" is not known. Use talksasa, africastalking, twilio or log.');
 if (SMS === 'log') console.log('SMS_PROVIDER=log: sign-in codes are printed here, not texted. Use this for testing only.');
 /* Twilio Verify: with TWILIO_VERIFY_SERVICE_SID set, Twilio makes, texts and checks the code itself (the same service NikoSoko uses,
    which also avoids Kenyan networks blocking texts from a US number). */
@@ -371,6 +395,33 @@ async function api(req, res, u) {
     }
     if (p === '/api/super/orders') return send(res, 200, DB.orders.slice().sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 300));
     if ((m = /^\/api\/super\/orders\/([\w-]+)$/.exec(p)) && M === 'PUT') { const o = DB.orders.find(x => x.id === m[1]); if (!o) return send(res, 404, {}); const b = await readBody(req, 1e4); if (['new', 'paid', 'processed', 'shipped', 'cancelled'].includes(b.status)) { o.status = b.status; awardTickets(o); } save(); return send(res, 200, o); }
+    /* SMS settings: the developer's own screen. Keys go in, never come back out in full. */
+    if (p === '/api/super/sms' && M === 'GET') return send(res, 200, smsView());
+    if (p === '/api/super/sms' && M === 'PUT') {
+      const b = await readBody(req, 1e4);
+      if (b.provider != null && !['', 'talksasa', 'africastalking'].includes(String(b.provider).toLowerCase())) return send(res, 400, { error: 'Pick Talk Sasa or Africa\'s Talking.' });
+      if (b.gameTexts != null && !['', 'on', 'off'].includes(String(b.gameTexts))) return send(res, 400, { error: 'Game texts must be on or off.' });
+      for (const k of SMS_FIELDS) {
+        if (b[k] == null) continue; const v = String(b[k]).trim();
+        if (/SENDER_ID$/.test(k) && v.length > 11) return send(res, 400, { error: 'A sender ID is at most 11 characters.' });
+        if (v.length > 300 || /\s/.test(v) && SMS_SECRET.includes(k)) return send(res, 400, { error: 'That key does not look right. Paste it again without spaces.' });
+      }
+      for (const k of SMS_FIELDS) {
+        if (b[k] == null) continue; const v = String(b[k]).trim();
+        if (SMS_SECRET.includes(k) && !v) continue; /* an empty key box keeps the saved key */
+        if (v) SMSC[k] = v; else delete SMSC[k];
+      }
+      (Array.isArray(b.clear) ? b.clear : []).forEach(k => { if (SMS_FIELDS.includes(k)) delete SMSC[k]; });
+      if (b.provider != null) { const pv = String(b.provider).toLowerCase(); if (pv) SMSC.provider = pv; else delete SMSC.provider; }
+      if (b.gameTexts != null) { const g = String(b.gameTexts); if (g) SMSC.gameTexts = g; else delete SMSC.gameTexts; }
+      saveSmsc(); console.log('SMS settings changed in /admin by ' + me.username + '.'); gameLog(); return send(res, 200, smsView());
+    }
+    if (p === '/api/super/sms/test' && M === 'POST') {
+      const b = await readBody(req, 1e4), ph = normPh(b.phone); if (!/^[17]\d{8}$/.test(ph)) return send(res, 400, { error: 'Enter a Kenyan mobile number, like 0712345678.' });
+      const sender = gameSender(); if (!sender) return send(res, 400, { error: 'Pick a provider and save its key and sender ID first.' });
+      try { await sendBroadcast(e164(ph), 'Test from ' + (teamBy(PATRON.team) || { name: 'the club' }).name + ': game texts work.', sender); return send(res, 200, { ok: true, provider: gameSms() }); }
+      catch (e) { return send(res, 502, { error: String(e.message || e).slice(0, 200) }); }
+    }
     if (p === '/api/super/payouts' && M === 'GET') return send(res, 200, DB.payouts.slice().reverse());
     if (p === '/api/super/payouts' && M === 'POST') { const b = await readBody(req, 1e4), t = teamBy(clean(b.team, 30)), a = Math.round(num(b.amount)); if (!t || a <= 0) return send(res, 400, { error: 'Pick a team and an amount' }); DB.payouts.push({ id: uid(3), team: t.id, amount: a, ref: clean(b.ref, 40), note: clean(b.note, 120), at: new Date().toISOString() }); save(); return send(res, 200, { ok: true }); }
     return send(res, 404, { error: 'not found' });
@@ -460,6 +511,8 @@ function fill(kind, it, b) {
 /* Off unless GAME_TEXTS=on (FRIDAY_TEXTS=on, the older name, still works). Sign-in codes keep using SMS_PROVIDER;
    game texts can use another provider with GAME_SMS_PROVIDER, for example Africa's Talking for cheap Kenyan bulk SMS
    while codes stay on Twilio Verify.
+     talksasa: TALKSASA_API_TOKEN and TALKSASA_SENDER_ID (the sender name Talk Sasa approved, e.g. MATHAITHI).
+       TALKSASA_URL can point at another Talk Sasa address if the dashboard shows one; the default is their v3 send address.
      africastalking: AT_USERNAME, AT_API_KEY and AT_SENDER_ID (a sender name registered with Safaricom and Airtel).
      twilio: GAME_FROM (or FRIDAY_FROM) = a sender name registered for Kenya, or GAME_MESSAGING_SERVICE_SID.
      log: prints the texts to the server log, for testing.
@@ -467,11 +520,22 @@ function fill(kind, it, b) {
    A game added later than that still gets its text, as long as kick-off is more than an hour away.
    GAME_MAX (default 300) caps how many fans one game's text goes to, to protect the credit. */
 const env = (k, d) => process.env[k] != null && process.env[k] !== '' ? process.env[k] : d;
-const GAME_ON = /^on$/i.test(env('GAME_TEXTS', env('FRIDAY_TEXTS', ''))), GAME_SMS = env('GAME_SMS_PROVIDER', SMS).toLowerCase();
+const ENV_GAME_ON = /^on$/i.test(env('GAME_TEXTS', env('FRIDAY_TEXTS', ''))), ENV_GAME_SMS = env('GAME_SMS_PROVIDER', SMS).toLowerCase();
+/* The developer can set the game-text provider and its keys in /admin (super console, SMS tab). Those settings live in
+   data/sms.json (readable by the server's user only, never in db.json or its backups) and win over .env.
+   Keys are never sent back to the browser in full: only whether they are set and their last 4 characters. */
+const SMSF = path.join(DATA, 'sms.json'), SMS_FIELDS = ['TALKSASA_API_TOKEN', 'TALKSASA_SENDER_ID', 'AT_USERNAME', 'AT_API_KEY', 'AT_SENDER_ID'], SMS_SECRET = ['TALKSASA_API_TOKEN', 'AT_API_KEY'];
+let SMSC = {}; try { SMSC = JSON.parse(fs.readFileSync(SMSF, 'utf8')) || {}; } catch (e) { /* none saved yet */ }
+function saveSmsc() { const t = SMSF + '.tmp'; fs.writeFileSync(t, JSON.stringify(SMSC), { mode: 0o600 }); fs.renameSync(t, SMSF); try { fs.chmodSync(SMSF, 0o600); } catch (e) { /* fine */ } }
+const cfg = (k) => SMSC[k] != null && SMSC[k] !== '' ? String(SMSC[k]) : (process.env[k] || '');
+const gameOn = () => SMSC.gameTexts === 'on' ? true : SMSC.gameTexts === 'off' ? false : ENV_GAME_ON;
+const gameSms = () => String(SMSC.provider || ENV_GAME_SMS || '').toLowerCase();
 const GAME_HOURS = +env('GAME_TEXT_HOURS', 48) || 48, GAME_MAX = +env('GAME_MAX', env('FRIDAY_MAX', 300)) || 300;
 const nairobi = (d) => new Date((d || new Date()).getTime() + 3 * 36e5); /* UTC+3, no daylight saving */
 function gameSender() {
-  if (GAME_SMS === 'africastalking') return process.env.AT_USERNAME && process.env.AT_API_KEY ? { at: true } : null;
+  const GAME_SMS = gameSms();
+  if (GAME_SMS === 'talksasa') return cfg('TALKSASA_API_TOKEN') && cfg('TALKSASA_SENDER_ID') ? { ts: true } : null;
+  if (GAME_SMS === 'africastalking') return cfg('AT_USERNAME') && cfg('AT_API_KEY') ? { at: true } : null;
   if (GAME_SMS === 'twilio') { const svc = env('GAME_MESSAGING_SERVICE_SID', env('FRIDAY_MESSAGING_SERVICE_SID', '')), from = env('GAME_FROM', env('FRIDAY_FROM', '')); return svc ? { svc } : from ? { from } : null; }
   if (GAME_SMS === 'log') return { log: true };
   return null;
@@ -491,13 +555,13 @@ function gameDue(m, now) {
 function gameStatus(team) {
   const m = nextGame(team, new Date()), sendAt = m ? new Date(Math.max(Date.now(), new Date(m.date).getTime() - GAME_HOURS * 36e5)) : null;
   const last = DB.matches.filter(x => x.team === team.id && x.texted).sort((a, b) => a.texted.at < b.texted.at ? 1 : -1)[0];
-  return { on: GAME_ON, sender: !!gameSender(), provider: GAME_SMS || null, optedIn: optedIn(team).length, hours: GAME_HOURS, max: GAME_MAX,
+  return { on: gameOn(), sender: !!gameSender(), provider: gameSms() || null, optedIn: optedIn(team).length, hours: GAME_HOURS, max: GAME_MAX,
     last: last ? { opp: last.opp, date: last.date, at: last.texted.at, sent: last.texted.sent, failed: last.texted.failed } : null,
     next: m ? { opp: m.opp, date: m.date, text: gameText(team, m), sendAt: m.texted ? null : sendAt.toISOString(), sent: !!m.texted } : null };
 }
 let gameBusy = false;
 async function gameTick() {
-  if (!GAME_ON || gameBusy) return; const sender = gameSender(); if (!sender) return;
+  if (!gameOn() || gameBusy) return; const sender = gameSender(); if (!sender) return;
   gameBusy = true;
   try {
     const now = new Date();
@@ -514,22 +578,38 @@ async function gameTick() {
     }
   } finally { gameBusy = false; }
 }
+/* Talk Sasa (Kenyan bulk SMS). It answers 200 even when it refuses a message, so only status "success" counts as sent. */
+function smsView() {
+  const f = {}; SMS_FIELDS.forEach(k => { const v = cfg(k), from = SMSC[k] ? 'admin' : process.env[k] ? 'server' : null;
+    f[k] = SMS_SECRET.includes(k) ? { set: !!v, end: v ? v.slice(-4) : '', from } : { value: v, from }; });
+  const team = teamBy(PATRON.team), st = team ? gameStatus(team) : null;
+  return { provider: gameSms() || '', providerFrom: SMSC.provider ? 'admin' : ENV_GAME_SMS ? 'server' : null, gameTexts: gameOn() ? 'on' : 'off', gameTextsFrom: SMSC.gameTexts ? 'admin' : 'server', ready: !!gameSender(), fields: f, codes: SMS || 'log', status: st };
+}
+async function sendTalkSasa(to, text) {
+  const url = process.env.TALKSASA_URL || 'https://bulksms.talksasa.com/api/v3/sms/send';
+  const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + cfg('TALKSASA_API_TOKEN'), 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ recipient: '254' + normPh(to), sender_id: cfg('TALKSASA_SENDER_ID'), type: 'plain', message: text }), signal: AbortSignal.timeout(15000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.status !== 'success') throw new Error('Talk Sasa: ' + (j.message || j.status || r.status));
+}
 async function sendAT(to, text) {
-  const body = new URLSearchParams({ username: process.env.AT_USERNAME || '', to, message: text }); if (process.env.AT_SENDER_ID) body.set('from', process.env.AT_SENDER_ID);
-  const host = process.env.AT_USERNAME === 'sandbox' ? 'api.sandbox.africastalking.com' : 'api.africastalking.com';
-  const r = await fetch('https://' + host + '/version1/messaging', { method: 'POST', headers: { apiKey: process.env.AT_API_KEY || '', Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
+  const body = new URLSearchParams({ username: cfg('AT_USERNAME'), to, message: text }); if (cfg('AT_SENDER_ID')) body.set('from', cfg('AT_SENDER_ID'));
+  const host = cfg('AT_USERNAME') === 'sandbox' ? 'api.sandbox.africastalking.com' : 'api.africastalking.com';
+  const r = await fetch('https://' + host + '/version1/messaging', { method: 'POST', headers: { apiKey: cfg('AT_API_KEY'), Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
   const j = await r.json().catch(() => ({})), rc = j.SMSMessageData && j.SMSMessageData.Recipients && j.SMSMessageData.Recipients[0];
   if (!r.ok || !rc || !(rc.statusCode === 100 || rc.statusCode === 101 || rc.statusCode === 102)) throw new Error('Africa\'s Talking: ' + (rc ? rc.status : (j.SMSMessageData && j.SMSMessageData.Message) || r.status));
 }
 async function sendBroadcast(to, text, sender) {
   if (sender.log) { console.log('[Game SMS to ' + to + '] ' + text); return; }
   if (sender.at) return sendAT(to, text);
+  if (sender.ts) return sendTalkSasa(to, text);
   const sid = process.env.TWILIO_ACCOUNT_SID || '', body = new URLSearchParams({ To: to, Body: text });
   if (sender.svc) body.set('MessagingServiceSid', sender.svc); else body.set('From', sender.from);
   const r = await fetch('https://api.twilio.com/2010-04-01/Accounts/' + encodeURIComponent(sid) + '/Messages.json', { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(sid + ':' + (process.env.TWILIO_AUTH_TOKEN || '')).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error('Twilio ' + (j.code || r.status) + ' ' + (j.message || '')); }
 }
-if (GAME_ON) { const g = gameSender(); console.log(g ? 'Game texts are on (' + GAME_SMS + '): one text ' + GAME_HOURS + ' hours before each game' + (g.at && !process.env.AT_SENDER_ID ? '. AT_SENDER_ID is not set, so texts go from Africa\'s Talking\'s shared sender.' : '.') : 'GAME_TEXTS=on but no sender is set for ' + (GAME_SMS || 'any provider') + ' (see the README, Game texts), so nothing will be sent.'); }
+function gameLog() { const g = gameSender(), P = gameSms(); if (gameOn()) console.log(g ? 'Game texts are on (' + P + '): one text ' + GAME_HOURS + ' hours before each game' + (g.at && !cfg('AT_SENDER_ID') ? '. No Africa\'s Talking sender ID is set, so texts go from its shared sender.' : g.ts ? ', from ' + cfg('TALKSASA_SENDER_ID') + '.' : '.') : 'Game texts are on but no sender is set for ' + (P || 'any provider') + ' (see the README, Game texts), so nothing will be sent.'); else if (SMSC.gameTexts === 'off') console.log('Game texts are off (switched off in /admin).'); }
+gameLog();
 setInterval(() => { gameTick().catch(e => console.error('Game texts error', e)); }, 5 * 6e4).unref();
 setTimeout(() => { gameTick().catch(e => console.error('Game texts error', e)); }, 15000).unref();
 
