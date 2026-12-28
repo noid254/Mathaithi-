@@ -210,7 +210,8 @@ async function api(req, res, u) {
       settings: { jerseyPrice: S.jerseyPrice, shirtShare: S.share.shirt, fanDiscount: S.fanDiscount },
       products: DB.products.filter(x => x.active), matches: DB.matches.filter(m => m.team === t.id).sort((a, b) => a.date < b.date ? -1 : 1),
       posts: DB.posts.filter(x => x.team === t.id).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 30), gallery: DB.gallery.filter(g => g.team === t.id).slice(-24).reverse(),
-      people: DB.people.filter(x => x.team === t.id).sort(peopleOrder), info: clubInfo(t), google: GOOGLE_ID || '' });
+      people: DB.people.filter(x => x.team === t.id).sort(peopleOrder), info: clubInfo(t), google: GOOGLE_ID || '',
+      play: /^(on|yes|1|true)$/i.test(process.env.PLAY_LISTED || '') ? 'https://play.google.com/store/apps/details?id=' + ANDROID_PACKAGE : '' });
   }
   if (p === '/api/orders' && M === 'POST') {
     if (limited('order:' + clientIp(req), 20, 36e5)) return send(res, 429, { error: 'Too many orders from this connection. Try again later.' });
@@ -519,7 +520,7 @@ setInterval(() => { fridayTick().catch(e => console.error('Friday texts error', 
 setTimeout(() => { fridayTick().catch(e => console.error('Friday texts error', e)); }, 15000).unref();
 
 /* ---------- static + server ---------- */
-const PUBLIC_OK = /^\/(index\.html|admin\.html|privacy\.html|robots\.txt|sw\.js|manifest\.webmanifest|img\/[\w.\-]+|uploads\/[\w.\-]+)$/;
+const PUBLIC_OK = /^\/(index\.html|admin\.html|privacy\.html|download\.html|robots\.txt|sw\.js|manifest\.webmanifest|img\/[\w.\-]+|uploads\/[\w.\-]+)$/;
 MIME['.txt'] = 'text/plain; charset=utf-8'; MIME['.webmanifest'] = 'application/manifest+json';
 http.createServer(async (req, res) => {
   let u; try { u = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end('Bad request'); }
@@ -531,6 +532,7 @@ http.createServer(async (req, res) => {
     if (u.pathname.startsWith('/api/')) return await api(req, res, u);
     let p = u.pathname; if (p === '/') p = '/index.html'; if (p === '/admin' || p === '/admin/') p = '/admin.html';
     if (p === '/privacy' || p === '/privacy/' || p === '/delete-account') p = '/privacy.html';
+    if (p === '/download' || p === '/download/' || p === '/app') p = '/download.html';
     /* Android app link file: lets the MyClub app open this team site full screen. Fingerprints come from ANDROID_SHA256 in .env
        (the upload key and, once Google Play shows it, the Play app signing key), comma separated. */
     if (p === '/.well-known/assetlinks.json') {
