@@ -40,10 +40,23 @@ a{color:#f6c400}
 <p class="lead">Fixtures, tickets, the team, the academy and your fan card, one tap from your home screen. Free.</p>
 
 <p class="done" id="installed" hidden>The app is on this phone. Open it from your home screen.</p>
+<a class="btn main" id="apk" href="/download/myclub.apk" hidden>Download MyClub for Android</a>
+<p class="note" id="apkmeta" hidden></p>
 <button class="btn main" id="install" hidden>Install the app</button>
 <a class="btn main" id="play" hidden>Get it on Google Play</a>
 <a class="btn line" id="open" href="/?source=download">Open the site instead</a>
 
+<div class="card" id="apksteps" hidden>
+<h2>Installing MyClub on Android</h2>
+<ol>
+<li>Tap <b>Download MyClub for Android</b>. If Chrome asks whether to keep the file, tap <b>Download</b>.</li>
+<li>Open <b>MyClub.apk</b> from the notification or your Downloads.</li>
+<li>If the phone says it can't install unknown apps, tap <b>Settings</b>, turn on <b>Allow from this source</b>, then go back.</li>
+<li>Tap <b>Install</b>. If Google Play Protect warns that it doesn't know the app, tap <b>More details</b>, then <b>Install anyway</b>.</li>
+<li>Open MyClub, pick <b id="tname">your team</b> and sign in with your phone number. The app then takes your team's name and crest.</li>
+</ol>
+<p class="note">MyClub comes straight from the club's website, not Google Play, which is why the phone asks these questions. When there is a new version, the app tells you and you download it here again.</p>
+</div>
 <div class="card" id="ios" hidden>
 <h2>On iPhone or iPad</h2>
 <ol><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button at the bottom of the screen.</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
@@ -77,7 +90,13 @@ a{color:#f6c400}
   window.addEventListener('appinstalled',function(){evt=null;$('install').hidden=true;$('installed').hidden=false;$('android').hidden=true;$('desktop').hidden=true});
   $('install').onclick=function(){if(!evt)return;evt.prompt();evt.userChoice.then(function(){evt=null;$('install').hidden=true}).catch(function(){})};
   fetch('/api/public').then(function(r){return r.json()}).then(function(a){var t=a&&a.team;if(t&&t.name){$('title').textContent='Get the '+t.name+' app';document.title='Get the app · '+t.name;if(t.crest)$('crest').src='/'+String(t.crest).replace(/^\//,'')}
-    if(a&&a.play&&android&&!standalone){$('play').href=a.play;$('play').hidden=false}}).catch(function(){});
+    if(t&&t.name)$('tname').textContent=t.name;
+    if(a&&a.play&&android&&!standalone){$('play').href=a.play;$('play').hidden=false}
+    /* The Android app from this server: the main button on Android phones, a smaller link on computers so the page can be shared. */
+    if(a&&a.apk&&!ios&&!standalone){var mb=(a.apk.size/1048576).toFixed(1);$('apkmeta').textContent='Android 6 or newer · '+mb+' MB'+(a.apk.version?' · version '+a.apk.version:'');$('apkmeta').hidden=false;$('apk').hidden=false;
+      if(android){$('apksteps').hidden=false;$('install').className='btn line';$('install').textContent='Or add the web app instead';$('android').querySelector('h2').textContent='Or use the web app'}
+      else{$('apk').className='btn line';$('apk').textContent='Download MyClub for Android ('+mb+' MB)';$('apkmeta').hidden=true}}
+    if(a&&a.apk&&android&&!standalone)$('play').hidden=true}).catch(function(){});
   if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('/sw.js').catch(function(){});
 })();
 </script>

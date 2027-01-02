@@ -2,6 +2,7 @@
 /* Club-in-a-box API + static server. No dependencies. Data lives in data/db.json, photos in uploads/.
    Sample accounts left from the demo build are switched off at start-up (see lockSampleAccounts). */
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { isSample } = require('./lib/sample');
 /* Optional settings file: KEY=value lines in .env next to server.js (kept out of git). Values already set in the
    environment win. Used for the SMS provider keys. */
 try { fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/).forEach(l => { const m = /^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/.exec(l); if (m && process.env[m[1]] == null) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2'); }); } catch (e) { /* no .env */ }
@@ -119,6 +120,10 @@ const GROUPS = ['leader', 'staff', 'player', 'sponsor'];
 const peopleOrder = (a, b) => (GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group)) || ((a.order || 0) - (b.order || 0)) || String(a.name).localeCompare(String(b.name));
 /* Club details the admins set under Club info: WhatsApp group, phone, academy details, about text. */
 const WA_OK = /^https:\/\/(chat\.whatsapp\.com\/[A-Za-z0-9]{10,40}|wa\.me\/\d{9,15})(\?[\w=&%.-]*)?$/;
+/* Items can be hidden from the public site without deleting them (the "On the site" tab in /admin).
+   Shop items are shared by every club, so each club hides them for its own site only. */
+const shown = (x) => !x.hidden;
+const shopFor = (t) => DB.products.filter(x => x.active && !(x.hiddenFor || []).includes(t.id));
 const clubInfo = (t) => { const i = t.info || {}; return { whatsapp: i.whatsapp || '', phone: i.phone || '', about: i.about || '', academy: i.academy || { ages: '', days: '', venue: '', about: '' } }; };
 const hostTeam = (req, q) => { if (q.team) { const t = teamBy(q.team); if (t && t.active) return t; } const h = String(req.headers.host || '').split(':')[0].toLowerCase(); return DB.teams.find(t => t.active && t.host === h) || teamBy('mathaithi'); };
 function userOf(req) { const m = /^Bearer (\w+)$/.exec(req.headers.authorization || ''); if (!m) return null; const s = DB.sessions[m[1]]; if (!s || s.exp < Date.now()) return null; const us = DB.users.find(u => u.id === s.uid); return us && !us.locked ? us : null; }
@@ -225,10 +230,10 @@ async function api(req, res, u) {
     const t = hostTeam(req, q), S = DB.settings;
     return send(res, 200, { team: { id: t.id, name: t.name, short: t.short, est: t.est, motto: t.motto, primary: t.primary, crest: t.crest },
       settings: { jerseyPrice: S.jerseyPrice, shirtShare: S.share.shirt, fanDiscount: S.fanDiscount },
-      products: DB.products.filter(x => x.active), matches: DB.matches.filter(m => m.team === t.id).sort((a, b) => a.date < b.date ? -1 : 1),
-      posts: DB.posts.filter(x => x.team === t.id).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 30), gallery: DB.gallery.filter(g => g.team === t.id).slice(-24).reverse(),
-      people: DB.people.filter(x => x.team === t.id).sort(peopleOrder), info: clubInfo(t), google: GOOGLE_ID || '',
-      play: /^(on|yes|1|true)$/i.test(process.env.PLAY_LISTED || '') ? 'https://play.google.com/store/apps/details?id=' + ANDROID_PACKAGE : '' });
+      products: shopFor(t), matches: DB.matches.filter(m => m.team === t.id && shown(m)).sort((a, b) => a.date < b.date ? -1 : 1),
+      posts: DB.posts.filter(x => x.team === t.id && shown(x)).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 30), gallery: DB.gallery.filter(g => g.team === t.id && shown(g)).slice(-24).reverse(),
+      people: DB.people.filter(x => x.team === t.id && shown(x)).sort(peopleOrder), info: clubInfo(t), google: GOOGLE_ID || '',
+      play: /^(on|yes|1|true)$/i.test(process.env.PLAY_LISTED || '') ? 'https://play.google.com/store/apps/details?id=' + ANDROID_PACKAGE : '', apk: apkInfo() });
   }
   if (p === '/api/orders' && M === 'POST') {
     if (limited('order:' + clientIp(req), 20, 36e5)) return send(res, 429, { error: 'Too many orders from this connection. Try again later.' });
@@ -474,6 +479,33 @@ async function api(req, res, u) {
     if (b.academy && typeof b.academy === 'object') ['ages', 'days', 'venue', 'about'].forEach(k => { if (k in b.academy) i.academy[k] = clean(b.academy[k], k === 'about' ? 1500 : 120); });
     t.info = i; save(); return send(res, 200, i);
   }
+  /* "On the site": every item of this club, sample ones marked, with a show/hide switch. Nothing is deleted. */
+  if (p === '/api/admin/content' && M === 'GET') {
+    const row = (kind, x, label, when) => ({ kind, id: x.id, label, when: when || '', img: x.img || x.url || (x.photos && x.photos[0]) || '', sample: isSample(kind, x), shown: kind === 'products' ? !(x.hiddenFor || []).includes(team) : !x.hidden });
+    const t = teamBy(team), out = [];
+    mine(DB.posts).forEach(x => out.push(row('posts', x, x.title || 'News post', x.at)));
+    mine(DB.matches).forEach(x => out.push(row('matches', x, (x.squad ? x.squad + ' v ' : 'v ') + x.opp + (x.status === 'result' ? ' (' + x.sf + '-' + x.sa + ')' : ' (fixture)'), x.date)));
+    mine(DB.gallery).forEach(x => out.push(row('gallery', x, x.caption || 'Photo', x.at)));
+    mine(DB.people).forEach(x => out.push(row('people', x, x.name + (x.role ? ', ' + x.role : ''), '')));
+    DB.products.filter(x => x.active).forEach(x => out.push(Object.assign(row('products', x, x.title + ' (KSh ' + x.price + ')', ''), { img: '' })));
+    return send(res, 200, { team: t.name, items: out });
+  }
+  if (p === '/api/admin/content' && M === 'PUT') {
+    const b = await readBody(req, 1e5), list = Array.isArray(b.items) ? b.items.slice(0, 500) : [];
+    const pools = { posts: DB.posts, matches: DB.matches, gallery: DB.gallery, people: DB.people };
+    let n = 0;
+    for (const it of list) {
+      const show = !!it.shown;
+      if (it.kind === 'products') {
+        const x = DB.products.find(y => y.id === it.id); if (!x) continue;
+        const h = (x.hiddenFor || []).filter(id => id !== team); if (!show) h.push(team);
+        if (h.length) x.hiddenFor = h; else delete x.hiddenFor; n++; continue;
+      }
+      const pool = pools[it.kind], x = pool && pool.find(y => y.id === it.id && y.team === team); if (!x) continue;
+      if (show) delete x.hidden; else x.hidden = true; n++;
+    }
+    if (n) save(); return send(res, 200, { changed: n });
+  }
   const coll = { matches: DB.matches, posts: DB.posts, gallery: DB.gallery, people: DB.people };
   let m = /^\/api\/admin\/(matches|posts|gallery|people)(?:\/(\w+))?(?:\/(rematch))?$/.exec(p);
   if (m) {
@@ -541,7 +573,7 @@ function gameSender() {
   return null;
 }
 const optedIn = team => DB.fans.filter(f => f.team === team.id && f.sms && f.smsAt && hasPhone(f));
-function nextGame(team, from) { const t0 = (from || new Date()).getTime(); return DB.matches.filter(m => m.team === team.id && m.status === 'fixture' && new Date(m.date).getTime() > t0).sort((a, b) => a.date < b.date ? -1 : 1)[0] || null; }
+function nextGame(team, from) { const t0 = (from || new Date()).getTime(); return DB.matches.filter(m => m.team === team.id && shown(m) && m.status === 'fixture' && new Date(m.date).getTime() > t0).sort((a, b) => a.date < b.date ? -1 : 1)[0] || null; }
 function gameText(team, m) {
   const d = nairobi(new Date(m.date)), day = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }), time = d.toISOString().slice(11, 16);
   const vs = m.home ? team.short + ' v ' + m.opp : m.opp + ' v ' + team.short;
@@ -550,7 +582,7 @@ function gameText(team, m) {
 }
 function gameDue(m, now) {
   const k = new Date(m.date).getTime(), t = now.getTime(), h = nairobi(now).getUTCHours();
-  return m.status === 'fixture' && !m.texted && k - t > 36e5 && k - t <= GAME_HOURS * 36e5 && h >= 8 && h < 20;
+  return m.status === 'fixture' && !m.hidden && !m.texted && k - t > 36e5 && k - t <= GAME_HOURS * 36e5 && h >= 8 && h < 20;
 }
 function gameStatus(team) {
   const m = nextGame(team, new Date()), sendAt = m ? new Date(Math.max(Date.now(), new Date(m.date).getTime() - GAME_HOURS * 36e5)) : null;
@@ -615,6 +647,14 @@ setTimeout(() => { gameTick().catch(e => console.error('Game texts error', e)); 
 
 /* ---------- static + server ---------- */
 const PUBLIC_OK = /^\/(index\.html|admin\.html|privacy\.html|download\.html|robots\.txt|sw\.js|manifest\.webmanifest|img\/[\w.\-]+|uploads\/[\w.\-]+)$/;
+/* MyClub for Android, straight from this server: tools/android-sign.sh apk signs the newest build with the club's key
+   and puts it in apk/ (outside git). /download shows the button once it is there. */
+const APKD = path.join(ROOT, 'apk'), APKF = path.join(APKD, 'myclub.apk');
+function apkInfo() {
+  let st; try { st = fs.statSync(APKF); } catch (e) { return null; }
+  let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(APKD, 'myclub.json'), 'utf8')) || {}; } catch (e) { /* no details */ }
+  return { url: '/download/myclub.apk', version: +meta.version || 0, size: st.size, at: meta.at || st.mtime.toISOString() };
+}
 MIME['.txt'] = 'text/plain; charset=utf-8'; MIME['.webmanifest'] = 'application/manifest+json';
 http.createServer(async (req, res) => {
   let u; try { u = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end('Bad request'); }
@@ -627,6 +667,12 @@ http.createServer(async (req, res) => {
     let p = u.pathname; if (p === '/') p = '/index.html'; if (p === '/admin' || p === '/admin/') p = '/admin.html';
     if (p === '/privacy' || p === '/privacy/' || p === '/delete-account') p = '/privacy.html';
     if (p === '/download' || p === '/download/' || p === '/app') p = '/download.html';
+    if (p === '/download/myclub.apk' || p === '/myclub.apk') {
+      const a = apkInfo(); if (!a) { res.writeHead(302, { Location: '/download', 'Cache-Control': 'no-cache' }); return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': a.size, 'Content-Disposition': 'attachment; filename="MyClub.apk"', 'Cache-Control': 'no-cache' });
+      if (req.method === 'HEAD') return res.end();
+      return fs.createReadStream(APKF).pipe(res);
+    }
     /* Short links for game texts, so a text fits in one SMS: /t opens the matches and tickets, /stop the fan card (to stop texts). */
     if (p === '/t' || p === '/stop') { res.writeHead(302, { Location: p === '/t' ? '/#match' : '/#card', 'Cache-Control': 'no-cache' }); return res.end(); }
     /* Android app link file: lets the MyClub app open this team site full screen. Fingerprints come from ANDROID_SHA256 in .env

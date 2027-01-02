@@ -10,7 +10,9 @@ The site takes no payments. Orders, and the Join, Train, Support and Sponsor for
 
 ## Sample content from the demo build
 
-`tools/remove-sample-content.js` removes the demo posts, results, fixtures, orders, sample teams and sample logins from `data/db.json` and keeps everything real. Stop the site first, or the running server writes the old data back:
+The **On the site** tab in /admin (Patron, admins, and the developer when managing a club) lists everything the club has on its site, with the demo build's sample items in their own box at the top. Untick an item to hide it from the public site and the app; tick it to bring it back. Nothing is deleted. "Hide all sample" does the whole box at once. Shop items are shared by every club, so a club hides them on its own site only. Hidden fixtures get no game texts. The sample items are recognised by exact match (`lib/sample.js`), so anything the club edits counts as its own.
+
+To delete the sample items for good instead, `tools/remove-sample-content.js` removes the demo posts, results, fixtures, orders, sample teams and sample logins from `data/db.json` and keeps everything real. Stop the site first, or the running server writes the old data back:
 
 ```
 pm2 stop mathaithi-api
@@ -129,7 +131,7 @@ A fan who joins with Google has no phone number yet, so their card shows Add my 
 
 ## Download page
 
-`/download` (also `/app`) is a page to share with fans: it installs the site as the club's app (one tap on Android Chrome, Share then Add to Home Screen on iPhone), and shows a Google Play button on Android once MyClub is live there. It uses the team's name and crest from the site, so every team site gets its own. The site footer links to it, and the menu has "Share the app", which sends the page's link through WhatsApp or any other app on the phone.
+`/download` (also `/app`) is a page to share with fans. On Android it offers the MyClub app straight from this server (below), with the steps for installing an app from outside Google Play; the web app stays as the second choice, and iPhones get Share then Add to Home Screen. It uses the team's name and crest from the site, so every team site gets its own. The site footer links to it, and the menu has "Share the app", which sends the page's link through WhatsApp or any other app on the phone.
 
 When MyClub is public on Google Play, turn on the Play button with:
 
@@ -137,7 +139,26 @@ When MyClub is public on Google Play, turn on the Play button with:
 cd /var/www/mathaithi && sed -i '/^PLAY_LISTED=/d' .env && echo "PLAY_LISTED=on" >> .env && pm2 restart mathaithi-api
 ```
 
-A direct APK download is not offered. The signed build is an `.aab`, which only Google Play can install. An APK for direct download would need Android's `apksigner` on the server (part of Google's Android build tools), fans would have to allow "install unknown apps", and they would get no automatic updates. A copy installed that way also cannot later update from Google Play, so Google Play stays the Android route.
+### MyClub APK from this server
+
+Fans download `MyClub.apk` from `/download` (the file itself is at `/download/myclub.apk`). They pick their team, sign in with their phone number, and the app takes the team's name and crest on the home screen. The first time, install the APK signing tool on the server:
+
+```
+sudo apt-get update && sudo apt-get install -y apksigner zipalign
+```
+
+Then, after each new app build (GitHub makes one whenever `android/` changes on `main`), put the newest version on the site:
+
+```
+cd /var/www/mathaithi && git pull --ff-only origin main && bash tools/android-sign.sh apk
+```
+
+It signs the APK with the same upload key as before (`~/myclub-android-key`), so the site's link file already trusts it and it opens full screen. The file lives in `apk/` (not in git). Things to know:
+
+- Phones ask first: Chrome may ask whether to keep the file, Android asks to allow installing from Chrome ("install unknown apps"), and Google Play Protect may warn that it doesn't know the app ("Install anyway").
+- No automatic updates. The site tells MyClub users when a newer version is on the server, and they download and install it over the old one.
+- The team icon switch only works for teams packed into the APK (`android/teams/teams.json`). A new team needs a new build, then this line again.
+- If MyClub later goes on Google Play, Google signs it with its own key, so a copy installed from this server has to be uninstalled before the Play version can be installed. While an APK is on the server the download page shows it, not the Play button.
 
 ## Install as an app
 
